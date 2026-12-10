@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VPS 流量面板</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect x=%222%22 y=%224%22 width=%223%22 height=%2210%22 rx=%221%22 fill=%22%23257de0%22/%3E%3Crect x=%226.5%22 y=%222%22 width=%223%22 height=%2212%22 rx=%221%22 fill=%22%23f47230%22/%3E%3Crect x=%2211%22 y=%227%22 width=%223%22 height=%227%22 rx=%221%22 fill=%22%2300b894%22/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="viz-root">
+  <header class="top">
+    <div class="brand">
+      <h1>流量面板</h1>
+      <span id="host" class="host"></span>
+    </div>
+    <div id="status" class="status"></div>
+  </header>
+
+  <!-- one filter row scoping everything below -->
+  <nav class="filters" aria-label="时间范围">
+    <div class="seg" id="ranges" role="radiogroup">
+      <button data-r="1h">1 小时</button>
+      <button data-r="6h">6 小时</button>
+      <button data-r="24h">24 小时</button>
+      <button data-r="7d">7 天</button>
+      <button data-r="30d">30 天</button>
+      <button data-r="month">本计费周期</button>
+      <button data-r="custom">自定义</button>
+    </div>
+    <div id="custom" class="custom" hidden>
+      <input type="datetime-local" id="cfrom" aria-label="开始时间">
+      <span>至</span>
+      <input type="datetime-local" id="cto" aria-label="结束时间">
+      <button id="capply" class="btn">应用</button>
+    </div>
+    <span id="rangeLabel" class="range-label"></span>
+  </nav>
+
+  <main id="main">
+    <section class="kpis">
+      <div class="hero card">
+        <div class="label">总流量（网卡）</div>
+        <div class="hero-value" id="kTotal">–</div>
+        <div class="sub" id="kTotalSub"></div>
+      </div>
+      <div class="tiles">
+        <div class="tile card"><div class="label">入站 · 下载</div><div class="value" id="kRx">–</div><div class="sub" id="kRxSub"></div></div>
+        <div class="tile card"><div class="label">出站 · 上传</div><div class="value" id="kTx">–</div><div class="sub" id="kTxSub"></div></div>
+        <div class="tile card"><div class="label">当前速率</div><div class="value" id="kRate">–</div><div class="sub" id="kRateSub"></div></div>
+        <div class="tile card"><div class="label">未归属到服务</div><div class="value" id="kUnattr">–</div><div class="sub" id="kUnattrSub"></div></div>
+        <div class="tile card" id="billingTile"><div class="label">本计费周期</div><div class="value" id="kBill">–</div><div class="meter" id="kBillMeter" hidden><i></i></div><div class="sub" id="kBillSub"></div></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h2>流量构成</h2>
+          <p class="sub">所选范围内各服务的入站 + 出站合计占比</p>
+        </div>
+      </div>
+      <div id="compBar" class="compbar"></div>
+      <div id="compLegend" class="legend"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h2>各服务流量随时间变化</h2>
+          <p class="sub" id="chartSub">轴线以上为入站，以下为出站；灰线为网卡实测总量</p>
+        </div>
+      </div>
+      <div id="legend" class="legend"></div>
+      <div id="chart" class="chart"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h2>服务排行</h2>
+          <p class="sub">点击一行查看端口和对端 IP 明细</p>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="rank">
+          <thead><tr>
+            <th>服务</th><th>类型</th><th class="num">入站</th><th class="num">出站</th><th class="num">合计</th>
+            <th class="share-col">占比</th><th class="num">实时 ↓ / ↑</th><th>主要端口</th>
+          </tr></thead>
+          <tbody id="rankBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="grid2">
+      <div class="card">
+        <div class="card-head"><div><h2>实时速率（网卡）</h2><p class="sub" id="liveSub">最近 10 分钟</p></div></div>
+        <div id="liveChart" class="chart small"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><div><h2>网卡</h2><p class="sub">外网网卡计入总流量；docker0 / wg0 等内部网卡只作参考</p></div></div>
+        <table class="rank compact">
+          <thead><tr><th>网卡</th><th>类别</th><th class="num">入站</th><th class="num">出站</th></tr></thead>
+          <tbody id="ifBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <p class="foot">服务流量来自内核 conntrack 的逐连接字节计数（IP 层）；网卡总量来自 /proc/net/dev（含以太网帧头、ARP 等），两者的差即「未归属」，正常在 2–5%。本机回环和主机↔容器之间的内部流量不计入。</p>
+  </main>
+</div>
+
+<aside id="drawer" class="drawer" hidden aria-label="服务明细">
+  <div class="drawer-inner">
+    <div class="drawer-head">
+      <div><span class="swatch" id="dSwatch"></span><h2 id="dTitle"></h2><span class="badge" id="dKind"></span></div>
+      <button class="btn ghost" id="dClose" aria-label="关闭">✕</button>
+    </div>
+    <div class="dstats" id="dStats"></div>
+    <div id="dChart" class="chart small"></div>
+    <h3>端口</h3>
+    <table class="rank compact"><thead><tr><th>方向</th><th>端口</th><th class="num">入站</th><th class="num">出站</th></tr></thead><tbody id="dPorts"></tbody></table>
+    <h3>对端 IP（Top）</h3>
+    <table class="rank compact"><thead><tr><th>IP</th><th class="num">入站</th><th class="num">出站</th><th class="num">合计</th></tr></thead><tbody id="dRemotes"></tbody></table>
+  </div>
+</aside>
+<div id="tip" class="tip" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,18 @@
+[Unit]
+Description=netwho - per-service VPS traffic panel
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+# Needs root: reads conntrack via netlink, /proc/<pid>/fd of every process, enables nf_conntrack_acct.
+EnvironmentFile=-/etc/default/netwho
+ExecStart=/usr/local/bin/netwho -data /var/lib/netwho $NETWHO_ARGS
+Restart=always
+RestartSec=5
+StateDirectory=netwho
+# small footprint on a VPS
+Nice=10
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,5 @@
+dist/
+data-demo/
+*.db
+*.db-wal
+*.db-shm
