@@ -14,7 +14,10 @@
       <h1>流量面板</h1>
       <span id="host" class="host"></span>
     </div>
-    <div id="status" class="status"></div>
+    <div class="top-right">
+      <div id="status" class="status"></div>
+      <button id="logout" class="btn ghost" hidden>退出登录</button>
+    </div>
   </header>
 
   <!-- one filter row scoping everything below -->
@@ -126,6 +129,16 @@
   </div>
 </aside>
 <div id="tip" class="tip" hidden></div>
+<div id="login" class="login" hidden>
+  <form id="loginForm" class="login-card card">
+    <h1>流量面板</h1>
+    <p class="sub">请登录后查看</p>
+    <label>用户名<input id="lUser" name="username" autocomplete="username" required></label>
+    <label>密码<input id="lPass" name="password" type="password" autocomplete="current-password" required></label>
+    <p id="lErr" class="login-err" role="alert"></p>
+    <button class="btn" type="submit">登录</button>
+  </form>
+</div>
 <script src="app.js"></script>
 </body>
 </html>

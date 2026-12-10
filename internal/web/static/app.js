@@ -10,7 +10,7 @@ const KIND = { systemd: 'systemd 服务', docker: 'Docker', process: '进程', k
 const state = {
   range: '24h', from: 0, to: 0,
   meta: null, summary: null, series: null, billing: null, live: null,
-  selected: null, colors: loadColors(), topKeys: [],
+  selected: null, colors: loadColors(), topKeys: [], loggedOut: false,
 };
 
 // ---------- formatting ----------
@@ -95,8 +95,10 @@ function inkOn(key) {
 }
 
 // ---------- data ----------
+class AuthError extends Error {}
 async function getJSON(url) {
   const r = await fetch(url, { cache: 'no-store' });
+  if (r.status === 401) { showLogin(); throw new AuthError('需要登录'); }
   if (!r.ok) throw new Error(`${url}: ${r.status}`);
   return r.json();
 }
@@ -127,6 +129,7 @@ async function loadAll() {
     renderAll();
     if (state.selected) openDetail(state.selected, false);
   } catch (e) {
+    if (e instanceof AuthError) return;
     console.error(e);
     renderStatus(String(e));
   } finally {
@@ -139,7 +142,7 @@ async function loadLive() {
     state.live = await getJSON(`api/live?since=${Date.now() - 10 * 60 * 1000}`);
     renderLive();
     renderRates();
-  } catch (e) { console.error(e); }
+  } catch (e) { if (!(e instanceof AuthError)) console.error(e); }
 }
 
 // ---------- render ----------
@@ -159,6 +162,7 @@ function renderStatus(err) {
   const box = $('status');
   box.replaceChildren();
   const m = state.meta;
+  $('logout').hidden = !m?.auth;
   if (m) {
     const st = m.status;
     $('host').textContent = `${st.hostname} · ${st.external_ifaces?.join(', ') || '无外网网卡'} · 采集 ${m.interval_sec}s`;
@@ -564,13 +568,59 @@ async function openDetail(key, fresh = true) {
       h('td', { class: 'num' }, fmtBytes(r.rx)), h('td', { class: 'num' }, fmtBytes(r.tx)), h('td', { class: 'num' }, fmtBytes(r.rx + r.tx)))));
     if (!d.ports.length) $('dPorts').append(h('tr', {}, h('td', { colspan: 4, class: 'muted' }, '无数据')));
     if (!d.remotes.length) $('dRemotes').append(h('tr', {}, h('td', { colspan: 4, class: 'muted' }, '无数据')));
-  } catch (e) { console.error(e); }
+  } catch (e) { if (!(e instanceof AuthError)) console.error(e); }
 }
 function closeDetail() {
   state.selected = null;
   $('drawer').hidden = true;
   for (const tr of document.querySelectorAll('#rankBody tr')) tr.classList.remove('sel');
 }
+
+// ---------- login ----------
+function showLogin() {
+  if (state.loggedOut) return;
+  state.loggedOut = true;
+  closeDetail();
+  $('lErr').textContent = '';
+  $('login').hidden = false;
+  document.querySelector('.viz-root').inert = true; // keep focus and screen readers in the form
+  ($('lUser').value ? $('lPass') : $('lUser')).focus();
+}
+
+$('loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = e.submitter || $('loginForm').querySelector('button');
+  btn.disabled = true;
+  $('lErr').textContent = '';
+  try {
+    const r = await fetch('api/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user: $('lUser').value, password: $('lPass').value }),
+    });
+    if (r.ok) {
+      state.loggedOut = false;
+      $('login').hidden = true;
+      document.querySelector('.viz-root').inert = false;
+      $('lPass').value = '';
+      state.billing = null;
+      loadAll();
+      loadLive();
+      return;
+    }
+    $('lErr').textContent = r.status === 429 ? '失败次数过多，请几分钟后再试'
+      : r.status === 401 ? '用户名或密码错误' : `登录失败（HTTP ${r.status}）`;
+    if (r.status === 401) $('lPass').select();
+  } catch (err) {
+    $('lErr').textContent = '网络错误：' + err.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$('logout').addEventListener('click', async () => {
+  try { await fetch('api/logout', { method: 'POST' }); } catch {}
+  location.reload(); // start clean: no dashboard data left in the page behind the form
+});
 
 // ---------- wiring ----------
 function setRange(r) {
@@ -603,8 +653,8 @@ window.addEventListener('resize', () => {
 
 const initial = (location.hash.match(/r=(\w+)/) || [])[1];
 setRange(['1h', '6h', '24h', '7d', '30d', 'month', 'custom'].includes(initial) ? initial : '24h');
-setInterval(() => { if (state.range !== 'custom' && !document.hidden) loadAll(); }, 30000);
+setInterval(() => { if (state.range !== 'custom' && !document.hidden && !state.loggedOut) loadAll(); }, 30000);
 (async function liveLoop() {
-  if (!document.hidden) await loadLive();
+  if (!document.hidden && !state.loggedOut) await loadLive();
   setTimeout(liveLoop, Math.max(2000, (state.meta?.interval_sec ?? 3) * 1000));
 })();

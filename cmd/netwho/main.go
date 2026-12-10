@@ -30,8 +30,10 @@ func main() {
 	var (
 		listen      = flag.String("listen", "127.0.0.1:8090", "HTTP listen address")
 		dataDir     = flag.String("data", "/var/lib/netwho", "data directory (SQLite database lives here)")
-		user        = flag.String("user", "admin", "panel login user")
-		password    = flag.String("password", os.Getenv("NETWHO_PASSWORD"), "panel password (env NETWHO_PASSWORD); generated when listening publicly without one")
+		user        = flag.String("user", envOr("NETWHO_USER", "admin"), "panel login user (env NETWHO_USER)")
+		password    = flag.String("password", os.Getenv("NETWHO_PASSWORD"), "panel login password (env NETWHO_PASSWORD); when empty a random one is generated into <data>/password")
+		noAuth      = flag.Bool("no-auth", false, "turn off login (e.g. behind a reverse proxy that already authenticates)")
+		sessionTTL  = flag.Duration("session-ttl", 7*24*time.Hour, "how long a login stays valid")
 		interval    = flag.Duration("interval", 3*time.Second, "collection interval")
 		ifaces      = flag.String("iface", "", "external interfaces, comma separated (default: interfaces with a default route)")
 		rules       = flag.String("rules", "", "name traffic on local ports, e.g. udp/51820=wireguard,tcp/8443=api")
@@ -65,15 +67,28 @@ func main() {
 		log.Fatal(err)
 	}
 	pw := *password
-	if pw == "" && !isLoopback(*listen) {
+	switch {
+	case *noAuth:
+		pw = ""
+		if isLoopback(*listen) {
+			log.Printf("已关闭登录 (-no-auth)，仅接受 Host 为 localhost / 127.0.0.1 的请求")
+		} else {
+			log.Printf("警告：已关闭登录 (-no-auth) 且监听 %s，任何能访问该地址的人都能查看面板", *listen)
+		}
+	case pw == "":
 		pwPath := filepath.Join(*dataDir, "password")
 		var created bool
 		pw, created = loadOrCreatePassword(pwPath)
-		if created {
-			log.Printf("面板对外监听且未设置密码，已生成密码，用户 %s，密码见 %s", *user, pwPath)
+		// never log the password itself: the journal is readable by more people than the file
+		if *demo && *dataDir == "./data-demo" { // throwaway demo dir, so showing the password is harmless
+			log.Printf("demo 登录：用户 %s，密码 %s", *user, pw)
+		} else if created {
+			log.Printf("未设置密码，已随机生成，用户 %s，密码见 %s", *user, pwPath)
 		} else {
-			log.Printf("面板对外监听，使用 %s 中的密码，用户 %s", pwPath, *user)
+			log.Printf("使用 %s 中的密码，用户 %s", pwPath, *user)
 		}
+	default:
+		log.Printf("面板登录用户 %s（密码来自参数 / 环境变量）", *user)
 	}
 
 	st, err := store.Open(filepath.Join(*dataDir, "netwho.db"))
@@ -142,7 +157,8 @@ func main() {
 	srv := &http.Server{
 		Addr: *listen,
 		Handler: web.New(web.Config{
-			User: *user, Password: pw, Interval: *interval,
+			User: *user, Password: pw, NoAuth: *noAuth, LoopbackListen: isLoopback(*listen),
+			SessionTTL: *sessionTTL, Interval: *interval,
 			MinuteRetention: *retMinute, HourRetention: *retHour, RemoteRetention: *retRemote,
 			QuotaGB: *quotaGB, QuotaMode: *quotaMode, ResetDay: *resetDay, Version: version,
 		}, st, a, coll).Handler(),
@@ -160,6 +176,13 @@ func main() {
 		cancel()
 	}
 	<-aggDone // final flush before the database closes
+}
+
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
 }
 
 func isLoopback(addr string) bool {
@@ -180,10 +203,13 @@ func loadOrCreatePassword(path string) (pw string, created bool) {
 		return strings.TrimSpace(string(b)), false
 	}
 	buf := make([]byte, 12)
-	_, _ = rand.Read(buf)
+	if _, err := rand.Read(buf); err != nil {
+		log.Fatalf("generate password: %v", err)
+	}
 	pw = hex.EncodeToString(buf)
 	if err := os.WriteFile(path, []byte(pw+"\n"), 0o600); err != nil {
-		log.Printf("cannot save password: %v", err)
+		// an unsaved random password would lock everyone out
+		log.Fatalf("cannot save generated password: %v (set -password instead)", err)
 	}
 	return pw, true
 }

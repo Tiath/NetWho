@@ -26,8 +26,8 @@ func TestLoopbackHost(t *testing.T) {
 	}
 }
 
-func TestAuthWithoutPasswordChecksHost(t *testing.T) {
-	s := &Server{}
+func TestNoAuthLoopbackChecksHost(t *testing.T) {
+	s := New(Config{NoAuth: true, LoopbackListen: true}, nil, nil, nil)
 	h := s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	for host, want := range map[string]int{
 		"127.0.0.1:8090":      http.StatusOK,

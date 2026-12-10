@@ -2,7 +2,6 @@
 package web
 
 import (
-	"crypto/subtle"
 	"embed"
 	"encoding/json"
 	"io/fs"
@@ -23,6 +22,9 @@ var static embed.FS
 
 type Config struct {
 	User, Password  string
+	NoAuth          bool          // -no-auth: serve without login
+	LoopbackListen  bool          // listener only reachable from this machine
+	SessionTTL      time.Duration // how long a login lasts
 	MinuteRetention time.Duration
 	HourRetention   time.Duration
 	RemoteRetention time.Duration
@@ -38,10 +40,11 @@ type Server struct {
 	st   *store.Store
 	agg  *agg.Agg
 	coll collector.Collector
+	sess *sessions
 }
 
 func New(cfg Config, st *store.Store, a *agg.Agg, c collector.Collector) *Server {
-	return &Server{cfg: cfg, st: st, agg: a, coll: c}
+	return &Server{cfg: cfg, st: st, agg: a, coll: c, sess: newSessions(cfg.SessionTTL)}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -54,32 +57,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/service", s.service)
 	mux.HandleFunc("GET /api/live", s.live)
 	mux.HandleFunc("GET /api/billing", s.billing)
+	mux.HandleFunc("POST /api/login", s.login)
+	mux.HandleFunc("POST /api/logout", s.logout)
 	return s.auth(mux)
-}
-
-func (s *Server) auth(next http.Handler) http.Handler {
-	if s.cfg.Password == "" {
-		// No password means a loopback-only listener. Still refuse requests
-		// whose Host is not a loopback name, so a web page cannot read the
-		// panel through DNS rebinding.
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !loopbackHost(r.Host) {
-				http.Error(w, "forbidden: open the panel via localhost / 127.0.0.1, or set -password", http.StatusForbidden)
-				return
-			}
-			next.ServeHTTP(w, r)
-		})
-	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		u, p, ok := r.BasicAuth()
-		if !ok || subtle.ConstantTimeCompare([]byte(u), []byte(s.cfg.User)) != 1 ||
-			subtle.ConstantTimeCompare([]byte(p), []byte(s.cfg.Password)) != 1 {
-			w.Header().Set("WWW-Authenticate", `Basic realm="netwho"`)
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
 }
 
 // loopbackHost reports whether a Host header names this machine's loopback.
@@ -124,6 +104,7 @@ func (s *Server) meta(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{
 		"status":           s.coll.Status(),
 		"version":          s.cfg.Version,
+		"auth":             !s.cfg.NoAuth,
 		"interval_sec":     s.cfg.Interval.Seconds(),
 		"minute_retention": s.cfg.MinuteRetention.Seconds(),
 		"hour_retention":   s.cfg.HourRetention.Seconds(),

@@ -6,6 +6,7 @@
 - 每个服务下钻：端口（入站看本机端口，出站看目标端口）、Top 对端 IP、时间曲线
 - 网卡实测总量对账：显示「未归属」差额，面板数据可以和服务商账单对得上
 - 计费周期用量、配额进度、月底预测
+- 登录鉴权：账号密码可用参数指定，未指定时随机生成；也可用 `-no-auth` 关闭登录
 - 数据持久化到 SQLite：分钟明细默认保留 7 天，小时汇总 / 端口明细默认**永久保留**，对端 IP 明细保留 90 天（都可配置）
 
 ## 原理
@@ -49,9 +50,20 @@ ssh root@your-vps 'cd /root/netwho && ./install.sh'
 ssh -L 8090:127.0.0.1:8090 root@your-vps    # 然后浏览器打开 http://127.0.0.1:8090
 ```
 
-不设密码时，面板只接受 Host 为 `localhost` / `127.0.0.1` / `[::1]` 的请求（防 DNS rebinding），用其他域名访问会返回 403，此时请设置 `-password`。
+要对外开放：在 `/etc/default/netwho` 里改成 `-listen 0.0.0.0:8090`（建议放在 HTTPS 反代后面）。
 
-要对外开放：在 `/etc/default/netwho` 里改成 `-listen 0.0.0.0:8090`。没设密码时会自动生成一个，保存在 `/var/lib/netwho/password`（不会打印到日志，用 `cat` 查看），用户名为 `admin`（HTTP Basic 认证，建议放在 HTTPS 反代后面）。
+## 登录
+
+面板始终需要登录（网页登录表单，Cookie 会话，默认 7 天有效）：
+
+- 用户名默认 `admin`，可用 `-user` 或环境变量 `NETWHO_USER` 修改
+- 密码用 `-password` 或环境变量 `NETWHO_PASSWORD` 指定；**都不设时自动随机生成**，保存在 `/var/lib/netwho/password`（不会打印到日志，用 `cat /var/lib/netwho/password` 查看）。删掉该文件并重启即重新生成
+- 同一 IP 15 分钟内输错 10 次（登录表单和 Basic 认证合计）锁定 5 分钟。经本机反代访问时按反代追加的 `X-Forwarded-For` 最后一跳区分 IP；反代不传该头时所有访客共用一个计数，被锁时重启程序即可解除
+- 会话保存在内存中，程序重启后需要重新登录；改密码后旧会话随重启失效
+- 脚本访问 API 可直接带 HTTP Basic 认证：`curl -u admin:密码 http://127.0.0.1:8090/api/summary`
+- 通过 HTTPS 反代访问时，反代需传 `X-Forwarded-Proto: https`，Cookie 才会带 `Secure` 标记
+
+**关闭登录（bypass）**：加 `-no-auth`，适合放在已有鉴权的反代（如 Cloudflare Access、带 basic auth 的 nginx）后面。此时若只监听本机，面板只接受 Host 为 `localhost` / `127.0.0.1` / `[::1]` 的请求（防 DNS rebinding），反代需把 Host 改写成上游地址（nginx 默认 `proxy_set_header Host $proxy_host` 即可；Caddy 需 `header_up Host {upstream_hostport}`），否则返回 403；若对外监听，任何能访问到端口的人都能看面板，启动日志会给出警告。
 
 ## 本地试用（任何系统）
 
@@ -59,12 +71,17 @@ ssh -L 8090:127.0.0.1:8090 root@your-vps    # 然后浏览器打开 http://127.0
 make demo        # 模拟 30 天数据，打开 http://127.0.0.1:8090
 ```
 
+demo 模式会在启动日志里直接打印登录密码（数据是模拟的）。
+
 ## 常用参数
 
 | 参数 | 默认 | 说明 |
 |---|---|---|
 | `-listen` | `127.0.0.1:8090` | 监听地址 |
-| `-password` / `NETWHO_PASSWORD` | 空 | 面板密码；对外监听且为空时自动生成 |
+| `-user` / `NETWHO_USER` | `admin` | 登录用户名 |
+| `-password` / `NETWHO_PASSWORD` | 空 | 登录密码；为空时随机生成到 `<data>/password` |
+| `-no-auth` | `false` | 关闭登录（bypass），见上文「登录」 |
+| `-session-ttl` | `168h` | 登录有效期 |
 | `-interval` | `3s` | 采集间隔 |
 | `-iface` | 自动 | 计入总量的外网网卡，如 `eth0` |
 | `-rules` | 空 | 给本机服务端口命名（只作用于入站），如 `udp/51820=wireguard` |
