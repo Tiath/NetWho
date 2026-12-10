@@ -1,0 +1,48 @@
+name: release
+
+# 推送 v* 标签时自动编译并发布 Release:
+#   git tag v0.1.0 && git push origin v0.1.0
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: vet
+        run: go vet ./...
+
+      - name: build
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          set -e
+          mkdir -p out
+          for arch in amd64 arm64; do
+            name=netwho-${VERSION}-linux-${arch}
+            mkdir -p "pkg/$name"
+            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath \
+              -ldflags "-s -w -X main.version=${VERSION}" \
+              -o "pkg/$name/netwho-linux-${arch}" ./cmd/netwho
+            cp deploy/install.sh deploy/netwho.service "pkg/$name/"
+            chmod +x "pkg/$name/install.sh"
+            tar -C pkg -czf "out/$name.tar.gz" "$name"
+            cp "pkg/$name/netwho-linux-${arch}" out/
+          done
+          cd out && sha256sum * > SHA256SUMS
+
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" out/* --title "$TAG" --generate-notes
