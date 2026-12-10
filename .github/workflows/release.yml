@@ -19,8 +19,8 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: vet
-        run: go vet ./...
+      - name: vet & test
+        run: go vet ./... && go test ./...
 
       - name: build
         env:
