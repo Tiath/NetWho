@@ -85,7 +85,8 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
-	a := agg.New(st)
+	// hard per-hour caps applied as data arrives; Maintain later trims each hour to the top N
+	a := agg.New(st, agg.Limits{Remotes: max(20**topRemotes, 2000), Ports: max(20**topPorts, 1000)})
 	var coll collector.Collector
 	if *demo {
 		d := collector.NewDemo(*interval)

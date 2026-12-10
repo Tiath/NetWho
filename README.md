@@ -72,7 +72,7 @@ make demo        # 模拟 30 天数据，打开 http://127.0.0.1:8090
 | `-retention-minute` | `168h` | 分钟明细保留时长（0 = 永久） |
 | `-retention-hour` | `0` | 小时汇总保留时长（0 = 永久） |
 | `-retention-remote` | `2160h` | 对端 IP 明细保留时长（0 = 永久） |
-| `-top-ports` / `-top-remotes` | 30 / 50 | 每小时每个服务保留的端口 / 对端 IP 数，其余合并为「其他」 |
+| `-top-ports` / `-top-remotes` | 30 / 50 | 每小时每个服务保留的端口 / 对端 IP 数，其余合并为「其他」。另有写入时的硬上限（每服务每小时最多 max(20×N, 1000) 个端口 / max(20×N, 2000) 个对端 IP，先到先记），防止扫描或伪造源 IP 洪水撑爆内存和数据库 |
 | `-ensure-conntrack` | `true` | 自动加载 nf_conntrack、开启字节计数，并添加一个只计数不过滤的 nft 表 `inet netwho`，保证连接被跟踪；程序退出时删除 |
 
 ## 数据存储

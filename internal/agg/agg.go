@@ -21,8 +21,21 @@ type LivePoint struct {
 	Svc map[string][2]uint64 `json:"svc"` // key -> [rx, tx] bytes in this tick
 }
 
+// Limits caps the distinct remote IPs and ports each service may add per hour.
+// Keys seen first are kept; later new keys fold into store.OtherRemote / port 0,
+// so a flood of spoofed sources or a port scan cannot grow memory or the database
+// without bound. Zero means unlimited. Set them well above the top-N kept by
+// store.Maintain: the cap is first-come, the top-N is ranked by bytes.
+type Limits struct{ Remotes, Ports int }
+
 type Agg struct {
-	st *store.Store
+	st  *store.Store
+	lim Limits
+
+	// keys admitted this hour, per service
+	hour        int64
+	seenRemotes map[string]map[string]struct{}
+	seenPorts   map[string]map[store.PortKey]struct{}
 
 	mu       sync.Mutex
 	chunk    *store.Chunk
@@ -31,8 +44,8 @@ type Agg struct {
 	services map[string]model.Service
 }
 
-func New(st *store.Store) *Agg {
-	return &Agg{st: st, services: map[string]model.Service{}}
+func New(st *store.Store, lim Limits) *Agg {
+	return &Agg{st: st, lim: lim, services: map[string]model.Service{}}
 }
 
 // Run consumes batches until the channel closes, flushing to the store every 10s and on minute change.
@@ -77,6 +90,11 @@ func (a *Agg) Add(b model.Batch) {
 	if a.chunk == nil {
 		a.chunk = store.NewChunk(minute)
 	}
+	if h := minute - minute%3600; h != a.hour || a.seenRemotes == nil {
+		a.hour = h
+		a.seenRemotes = map[string]map[string]struct{}{}
+		a.seenPorts = map[string]map[store.PortKey]struct{}{}
+	}
 	c := a.chunk
 	lp := LivePoint{T: b.Time.UnixMilli(), Dt: b.Interval.Seconds(), Svc: map[string][2]uint64{}}
 	for _, f := range b.Flows {
@@ -84,9 +102,9 @@ func (a *Agg) Add(b model.Batch) {
 		c.Services[k] = f.Service
 		a.services[k] = f.Service
 		add(c.Svc, k, f.Rx, f.Tx)
-		add(c.Ports, store.PortKey{Svc: k, Proto: f.Proto, Dir: f.Dir, Port: f.Port}, f.Rx, f.Tx)
+		add(c.Ports, a.admitPort(store.PortKey{Svc: k, Proto: f.Proto, Dir: f.Dir, Port: f.Port}), f.Rx, f.Tx)
 		if f.Remote != "" {
-			add(c.Remotes, store.RemoteKey{Svc: k, Remote: f.Remote}, f.Rx, f.Tx)
+			add(c.Remotes, store.RemoteKey{Svc: k, Remote: a.admitRemote(k, f.Remote)}, f.Rx, f.Tx)
 		}
 		v := lp.Svc[k]
 		lp.Svc[k] = [2]uint64{v[0] + f.Rx, v[1] + f.Tx}
@@ -103,6 +121,47 @@ func (a *Agg) Add(b model.Batch) {
 		a.live = a.live[len(a.live)-livePoints:]
 	}
 	a.mu.Unlock()
+}
+
+// admitRemote returns remote, or store.OtherRemote once the service's hourly budget is spent.
+func (a *Agg) admitRemote(svc, remote string) string {
+	if a.lim.Remotes <= 0 {
+		return remote
+	}
+	set := a.seenRemotes[svc]
+	if set == nil {
+		set = map[string]struct{}{}
+		a.seenRemotes[svc] = set
+	}
+	if _, ok := set[remote]; ok {
+		return remote
+	}
+	if len(set) >= a.lim.Remotes {
+		return store.OtherRemote
+	}
+	set[remote] = struct{}{}
+	return remote
+}
+
+// admitPort returns k, or k with port 0 (其他端口) once the service's hourly budget is spent.
+func (a *Agg) admitPort(k store.PortKey) store.PortKey {
+	if a.lim.Ports <= 0 || k.Port == 0 {
+		return k
+	}
+	set := a.seenPorts[k.Svc]
+	if set == nil {
+		set = map[store.PortKey]struct{}{}
+		a.seenPorts[k.Svc] = set
+	}
+	if _, ok := set[k]; ok {
+		return k
+	}
+	if len(set) >= a.lim.Ports {
+		k.Port = 0
+		return k
+	}
+	set[k] = struct{}{}
+	return k
 }
 
 func add[K comparable](m map[K]*store.RxTx, k K, rx, tx uint64) {

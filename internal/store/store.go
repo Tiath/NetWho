@@ -228,77 +228,45 @@ func (s *Store) Maintain(minuteRetention, hourRetention, remoteRetention time.Du
 			return err
 		}
 	}
-	// compact finished hours only
+	// compact finished hours only, entirely in SQL so a huge hour never loads into memory.
+	// Each fold sums the rows ranked past the top N into the "other" row, then deletes
+	// them. The ranking excludes the "other" row and breaks ties on the full key, so both
+	// statements see exactly the same set.
 	cur := now - now%3600
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	const ranked = `SELECT ts, svc, remote, rx, tx FROM (
-		SELECT ts, svc, remote, rx, tx, ROW_NUMBER() OVER (PARTITION BY ts, svc ORDER BY rx+tx DESC) AS rn
+	const rankedRemotes = `SELECT ts, svc, remote, rx, tx FROM (
+		SELECT ts, svc, remote, rx, tx,
+			ROW_NUMBER() OVER (PARTITION BY ts, svc ORDER BY rx+tx DESC, remote) AS rn
 		FROM remote_hour WHERE ts < ? AND remote <> ?) WHERE rn > ?`
-	rows, err := tx.Query(ranked, cur, OtherRemote, topRemotes)
-	if err != nil {
-		return err
+	if _, err := tx.Exec(`INSERT INTO remote_hour(ts,svc,remote,rx,tx)
+		SELECT ts, svc, ?, SUM(rx), SUM(tx) FROM (`+rankedRemotes+`) WHERE true GROUP BY ts, svc
+		ON CONFLICT(ts,svc,remote) DO UPDATE SET rx=rx+excluded.rx, tx=tx+excluded.tx`,
+		OtherRemote, cur, OtherRemote, topRemotes); err != nil {
+		return fmt.Errorf("fold remotes: %w", err)
 	}
-	type row struct {
-		ts, svc int64
-		remote  string
-		rx, tx  int64
-	}
-	var extra []row
-	for rows.Next() {
-		var r row
-		if err := rows.Scan(&r.ts, &r.svc, &r.remote, &r.rx, &r.tx); err != nil {
-			rows.Close()
-			return err
-		}
-		extra = append(extra, r)
-	}
-	rows.Close()
-	for _, r := range extra {
-		if _, err := tx.Exec(`DELETE FROM remote_hour WHERE ts=? AND svc=? AND remote=?`, r.ts, r.svc, r.remote); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`INSERT INTO remote_hour(ts,svc,remote,rx,tx) VALUES(?,?,?,?,?) ON CONFLICT(ts,svc,remote) DO UPDATE SET rx=rx+excluded.rx, tx=tx+excluded.tx`,
-			r.ts, r.svc, OtherRemote, r.rx, r.tx); err != nil {
-			return err
-		}
+	if _, err := tx.Exec(`DELETE FROM remote_hour WHERE (ts, svc, remote) IN (
+		SELECT ts, svc, remote FROM (`+rankedRemotes+`))`, cur, OtherRemote, topRemotes); err != nil {
+		return fmt.Errorf("prune remotes: %w", err)
 	}
 	// ports: outbound rows are keyed by remote port, scans hit many inbound ports;
 	// keep each hour's top N per service and fold the rest into port 0 ("其他端口")
 	const rankedPorts = `SELECT ts, svc, proto, dir, port, rx, tx FROM (
-		SELECT ts, svc, proto, dir, port, rx, tx, ROW_NUMBER() OVER (PARTITION BY ts, svc ORDER BY rx+tx DESC) AS rn
+		SELECT ts, svc, proto, dir, port, rx, tx,
+			ROW_NUMBER() OVER (PARTITION BY ts, svc ORDER BY rx+tx DESC, proto, dir, port) AS rn
 		FROM port_hour WHERE ts < ? AND port <> 0) WHERE rn > ?`
-	prows, err := tx.Query(rankedPorts, cur, topPorts)
-	if err != nil {
-		return err
+	if _, err := tx.Exec(`INSERT INTO port_hour(ts,svc,proto,dir,port,rx,tx)
+		SELECT ts, svc, proto, dir, 0, SUM(rx), SUM(tx) FROM (`+rankedPorts+`) WHERE true GROUP BY ts, svc, proto, dir
+		ON CONFLICT(ts,svc,proto,dir,port) DO UPDATE SET rx=rx+excluded.rx, tx=tx+excluded.tx`,
+		cur, topPorts); err != nil {
+		return fmt.Errorf("fold ports: %w", err)
 	}
-	type prow struct {
-		ts, svc    int64
-		proto, dir string
-		port       int
-		rx, tx     int64
-	}
-	var pextra []prow
-	for prows.Next() {
-		var r prow
-		if err := prows.Scan(&r.ts, &r.svc, &r.proto, &r.dir, &r.port, &r.rx, &r.tx); err != nil {
-			prows.Close()
-			return err
-		}
-		pextra = append(pextra, r)
-	}
-	prows.Close()
-	for _, r := range pextra {
-		if _, err := tx.Exec(`DELETE FROM port_hour WHERE ts=? AND svc=? AND proto=? AND dir=? AND port=?`, r.ts, r.svc, r.proto, r.dir, r.port); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`INSERT INTO port_hour(ts,svc,proto,dir,port,rx,tx) VALUES(?,?,?,?,0,?,?) ON CONFLICT(ts,svc,proto,dir,port) DO UPDATE SET rx=rx+excluded.rx, tx=tx+excluded.tx`,
-			r.ts, r.svc, r.proto, r.dir, r.rx, r.tx); err != nil {
-			return err
-		}
+	if _, err := tx.Exec(`DELETE FROM port_hour WHERE (ts, svc, proto, dir, port) IN (
+		SELECT ts, svc, proto, dir, port FROM (`+rankedPorts+`))`, cur, topPorts); err != nil {
+		return fmt.Errorf("prune ports: %w", err)
 	}
 	return tx.Commit()
 }
