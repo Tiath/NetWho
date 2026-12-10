@@ -58,7 +58,7 @@ ssh -L 8090:127.0.0.1:8090 root@your-vps    # 然后浏览器打开 http://127.0
 
 - 用户名默认 `admin`，可用 `-user` 或环境变量 `NETWHO_USER` 修改
 - 密码用 `-password` 或环境变量 `NETWHO_PASSWORD` 指定；**都不设时自动随机生成**，保存在 `/var/lib/netwho/password`（不会打印到日志，用 `cat /var/lib/netwho/password` 查看）。删掉该文件并重启即重新生成
-- 同一 IP 15 分钟内输错 10 次（登录表单和 Basic 认证合计）锁定 5 分钟。经本机反代访问时按反代追加的 `X-Forwarded-For` 最后一跳区分 IP；反代不传该头时所有访客共用一个计数，被锁时重启程序即可解除
+- 同一 IP 15 分钟内输错 10 次（登录表单和 Basic 认证合计）锁定 5 分钟。经本机反代访问时按反代追加的 `X-Forwarded-For` 最后一跳区分 IP；反代不传该头时所有访客共用一个计数，被锁时重启程序即可解除。另有全局上限：所有来源合计每分钟输错 30 次后，该分钟内暂停密码校验（已登录的会话不受影响），防止轮换 IP 或伪造 `X-Forwarded-For` 绕过
 - 会话保存在内存中，程序重启后需要重新登录；改密码后旧会话随重启失效
 - 脚本访问 API 可直接带 HTTP Basic 认证：`curl -u admin:密码 http://127.0.0.1:8090/api/summary`
 - 通过 HTTPS 反代访问时，反代需传 `X-Forwarded-Proto: https`，Cookie 才会带 `Secure` 标记

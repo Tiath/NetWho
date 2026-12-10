@@ -22,6 +22,11 @@ const (
 	maxFails   = 10               // ... before that IP is locked out
 	lockout    = 5 * time.Minute
 	maxFailIPs = 10000 // client IPs tracked for failures at most
+
+	// Global cap on failed attempts, whatever the source address: rotating IPs
+	// (or a spoofed X-Forwarded-For) cannot get past it. Logged-in sessions are unaffected.
+	globalWindow   = time.Minute
+	maxGlobalFails = 30
 )
 
 // sessions keeps login tokens in memory: a restart logs everyone out.
@@ -30,6 +35,9 @@ type sessions struct {
 	ttl   time.Duration
 	byTok map[string]time.Time // token -> expiry
 	fails map[string]*failure  // client IP -> recent failures
+
+	gStart time.Time // current global window
+	gFails int       // failures in it
 }
 
 type failure struct {
@@ -97,25 +105,35 @@ func (ss *sessions) locked(ip string, now time.Time) time.Duration {
 	if f := ss.fails[ip]; f != nil && now.Before(f.until) {
 		return f.until.Sub(now)
 	}
+	if end := ss.gStart.Add(globalWindow); ss.gFails >= maxGlobalFails && now.Before(end) {
+		return end.Sub(now)
+	}
 	return 0
 }
 
 func (ss *sessions) fail(ip string, now time.Time) {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
-	if len(ss.fails) >= maxFailIPs { // bound memory under a spray of source addresses
-		for k, f := range ss.fails {
-			if now.Sub(f.first) > failWindow && now.After(f.until) {
+	if now.Sub(ss.gStart) >= globalWindow {
+		ss.gStart, ss.gFails = now, 0
+	}
+	ss.gFails++
+	f := ss.fails[ip]
+	if f == nil && len(ss.fails) >= maxFailIPs {
+		// Bound memory under a spray of source addresses: evict entries that are not
+		// locked out, never active lockouts. If every entry is locked, this IP goes
+		// untracked and only the global cap applies to it.
+		for k, e := range ss.fails {
+			if !now.Before(e.until) {
 				delete(ss.fails, k)
 			}
 		}
 		if len(ss.fails) >= maxFailIPs {
-			clear(ss.fails)
+			return
 		}
 	}
-	f := ss.fails[ip]
 	if f == nil || now.Sub(f.first) > failWindow {
-		f = &failure{first: now}
+		f = &failure{first: now, until: timeOr(f)}
 		ss.fails[ip] = f
 	}
 	f.n++
@@ -123,6 +141,14 @@ func (ss *sessions) fail(ip string, now time.Time) {
 		f.until = now.Add(lockout)
 		f.n, f.first = 0, now
 	}
+}
+
+// timeOr keeps a running lockout when a failure window restarts.
+func timeOr(f *failure) time.Time {
+	if f == nil {
+		return time.Time{}
+	}
+	return f.until
 }
 
 func (ss *sessions) succeed(ip string) {
@@ -133,8 +159,18 @@ func (ss *sessions) succeed(ip string) {
 
 // clientIP keys the failure counter. Behind a reverse proxy on this machine every
 // request comes from loopback, so then use the hop the proxy appended to
-// X-Forwarded-For; otherwise all clients would share one lockout.
+// X-Forwarded-For; otherwise all clients would share one lockout. That header can
+// be forged when the proxy does not append to it, which the global cap covers.
+// IPv6 clients are grouped by /64, since one host usually owns the whole prefix.
 func clientIP(r *http.Request) string {
+	ip := rawClientIP(r)
+	if p := net.ParseIP(ip); p != nil && p.To4() == nil {
+		return p.Mask(net.CIDRMask(64, 128)).String() + "/64"
+	}
+	return ip
+}
+
+func rawClientIP(r *http.Request) string {
 	host := r.RemoteAddr
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h

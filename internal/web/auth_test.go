@@ -176,6 +176,8 @@ func TestClientIPBehindLocalProxy(t *testing.T) {
 		{"127.0.0.1:1", "", "127.0.0.1"},
 		{"127.0.0.1:1", "10.0.0.1, 198.51.100.9", "198.51.100.9"},
 		{"[::1]:1", "198.51.100.9", "198.51.100.9"},
+		{"[2001:db8:1:2:aaaa::1]:1", "", "2001:db8:1:2::/64"},
+		{"[::1]:1", "2001:db8:1:2:bbbb::9", "2001:db8:1:2::/64"},
 		{"127.0.0.1:1", "garbage", "127.0.0.1"},
 	} {
 		r := httptest.NewRequest("GET", "/", nil)
@@ -189,13 +191,41 @@ func TestClientIPBehindLocalProxy(t *testing.T) {
 	}
 }
 
-func TestFailMapBounded(t *testing.T) {
+func TestFailMapBoundedKeepsLockouts(t *testing.T) {
 	ss := newSessions(time.Hour)
 	now := time.Now()
+	for i := 0; i < maxFails; i++ {
+		ss.fail("attacker", now)
+	}
 	for i := 0; i < maxFailIPs+500; i++ {
 		ss.fail(strconv.Itoa(i), now)
 	}
 	if n := len(ss.fails); n > maxFailIPs {
 		t.Fatalf("fails map grew to %d", n)
+	}
+	if f := ss.fails["attacker"]; f == nil || !now.Before(f.until) {
+		t.Fatal("an active lockout was evicted by an address spray")
+	}
+}
+
+func TestGlobalFailureCap(t *testing.T) {
+	_, h := authHandler(Config{User: "admin", Password: "pw"})
+	w := do(h, "POST", "/api/login", `{"user":"admin","password":"pw"}`, nil)
+	c := sessionOf(w)
+	for i := 0; i < maxGlobalFails; i++ { // one failure each from many addresses
+		r := httptest.NewRequest("POST", "/api/login", strings.NewReader(`{"user":"admin","password":"x"}`))
+		r.RemoteAddr = "127.0.0.1:1"
+		r.Header.Set("X-Forwarded-For", "198.51.100."+strconv.Itoa(i))
+		h.ServeHTTP(httptest.NewRecorder(), r)
+	}
+	r := httptest.NewRequest("POST", "/api/login", strings.NewReader(`{"user":"admin","password":"pw"}`))
+	r.RemoteAddr = "192.0.2.50:1"
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusTooManyRequests {
+		t.Fatalf("after %d failures from rotating IPs: got %d, want 429", maxGlobalFails, w.Code)
+	}
+	if w := do(h, "GET", "/api/meta", "", c); w.Code != http.StatusOK {
+		t.Fatalf("existing session during the cap: got %d, want 200", w.Code)
 	}
 }
