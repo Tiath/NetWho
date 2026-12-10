@@ -66,8 +66,14 @@ func main() {
 	}
 	pw := *password
 	if pw == "" && !isLoopback(*listen) {
-		pw = loadOrCreatePassword(filepath.Join(*dataDir, "password"))
-		log.Printf("面板对外监听且未设置密码，已生成密码（保存在 %s）: 用户 %s 密码 %s", filepath.Join(*dataDir, "password"), *user, pw)
+		pwPath := filepath.Join(*dataDir, "password")
+		var created bool
+		pw, created = loadOrCreatePassword(pwPath)
+		if created {
+			log.Printf("面板对外监听且未设置密码，已生成密码，用户 %s，密码见 %s", *user, pwPath)
+		} else {
+			log.Printf("面板对外监听，使用 %s 中的密码，用户 %s", pwPath, *user)
+		}
 	}
 
 	st, err := store.Open(filepath.Join(*dataDir, "netwho.db"))
@@ -167,15 +173,16 @@ func isLoopback(addr string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-func loadOrCreatePassword(path string) string {
+// loadOrCreatePassword returns the saved password, generating one on first use.
+func loadOrCreatePassword(path string) (pw string, created bool) {
 	if b, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(b))) > 0 {
-		return strings.TrimSpace(string(b))
+		return strings.TrimSpace(string(b)), false
 	}
 	buf := make([]byte, 12)
 	_, _ = rand.Read(buf)
-	pw := hex.EncodeToString(buf)
+	pw = hex.EncodeToString(buf)
 	if err := os.WriteFile(path, []byte(pw+"\n"), 0o600); err != nil {
 		log.Printf("cannot save password: %v", err)
 	}
-	return pw
+	return pw, true
 }

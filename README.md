@@ -41,13 +41,17 @@ scp dist/netwho-linux-amd64 deploy/* root@your-vps:/root/netwho/
 ssh root@your-vps 'cd /root/netwho && ./install.sh'
 ```
 
+也可以用 Release 里的现成包：推送 `v*` 标签（如 `git tag v0.1.0 && git push origin v0.1.0`）后，GitHub Actions 会自动编译并发布 `netwho-<版本>-linux-{amd64,arm64}.tar.gz`（含二进制、`install.sh`、`netwho.service`）和 `SHA256SUMS`。传到 VPS 解压后进目录执行 `./install.sh` 即可。
+
 默认只监听 `127.0.0.1:8090`，用 SSH 隧道打开：
 
 ```bash
 ssh -L 8090:127.0.0.1:8090 root@your-vps    # 然后浏览器打开 http://127.0.0.1:8090
 ```
 
-要对外开放：在 `/etc/default/netwho` 里改成 `-listen 0.0.0.0:8090`。没设密码时会自动生成一个，保存在 `/var/lib/netwho/password`，用户名为 `admin`（HTTP Basic 认证，建议放在 HTTPS 反代后面）。
+不设密码时，面板只接受 Host 为 `localhost` / `127.0.0.1` / `[::1]` 的请求（防 DNS rebinding），用其他域名访问会返回 403，此时请设置 `-password`。
+
+要对外开放：在 `/etc/default/netwho` 里改成 `-listen 0.0.0.0:8090`。没设密码时会自动生成一个，保存在 `/var/lib/netwho/password`（不会打印到日志，用 `cat` 查看），用户名为 `admin`（HTTP Basic 认证，建议放在 HTTPS 反代后面）。
 
 ## 本地试用（任何系统）
 
