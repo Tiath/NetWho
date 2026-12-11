@@ -1,5 +1,5 @@
 [Unit]
-Description=netwho - per-service VPS traffic panel
+Description=NetWho - per-service VPS traffic panel
 After=network-online.target docker.service
 Wants=network-online.target
 

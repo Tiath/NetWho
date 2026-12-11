@@ -1,6 +1,6 @@
 <div align="center">
 
-# netwho
+# NetWho
 
 **Who's using my VPS bandwidth?**  
 A lightweight, single-binary per-service traffic telemetry panel for Linux VPS.
@@ -16,7 +16,7 @@ A lightweight, single-binary per-service traffic telemetry panel for Linux VPS.
 
 ---
 
-**netwho** is a self-contained Go binary (pure Go, zero cgo, embedded web UI) that runs on your Linux VPS and answers one question clearly: **which service used how much inbound and outbound bandwidth, and when?**
+**NetWho** is a self-contained Go binary (pure Go, zero cgo, embedded web UI) that runs on your Linux VPS and answers one question clearly: **which service used how much inbound and outbound bandwidth, and when?**
 
 ## Features
 
@@ -67,7 +67,7 @@ Demo mode prints the generated login password directly in the startup log.
 
 ### Accessing the Panel
 
-By default, `netwho` listens only on `127.0.0.1:8090`. Forward it securely over SSH:
+By default, NetWho listens only on `127.0.0.1:8090`. Forward it securely over SSH:
 
 ```bash
 ssh -L 8090:127.0.0.1:8090 root@your-vps
@@ -81,11 +81,11 @@ To expose the panel externally, edit `/etc/default/netwho` (e.g. `-listen 0.0.0.
 Authentication is enabled by default using a web login form backed by in-memory `HttpOnly` session cookies (default TTL: 7 days):
 
 - **Username**: Defaults to `admin` (override via `-user` or `NETWHO_USER`).
-- **Password**: Set via `-password` or `NETWHO_PASSWORD`. If omitted, `netwho` **automatically generates a random password** and writes it to `/var/lib/netwho/password` (`0600`) without printing it to logs. Read it with `cat /var/lib/netwho/password`; delete the file and restart to rotate it.
+- **Password**: Set via `-password` or `NETWHO_PASSWORD`. If omitted, NetWho **automatically generates a random password** and writes it to `/var/lib/netwho/password` (`0600`) without printing it to logs. Read it with `cat /var/lib/netwho/password`; delete the file and restart to rotate it.
 - **Brute-Force Protection**:
   - **Per-IP lockout**: 10 failed attempts within 15 minutes (login form and HTTP Basic Auth combined) locks out the client IP (IPv6 grouped by `/64`) for 5 minutes. Behind a loopback reverse proxy, the last hop appended to `X-Forwarded-For` is used to distinguish clients.
   - **Global cap**: 30 failed attempts per minute across all sources temporarily pauses password verification for the remainder of that minute without affecting already logged-in sessions, mitigating IP rotation or spoofed headers.
-- **Sessions**: Stored in memory; restarting `netwho` invalidates all active sessions.
+- **Sessions**: Stored in memory; restarting NetWho invalidates all active sessions.
 - **Script / API Access**: Scripts can authenticate directly with HTTP Basic Auth:
   ```bash
   curl -u admin:<password> http://127.0.0.1:8090/api/summary
@@ -93,7 +93,7 @@ Authentication is enabled by default using a web login form backed by in-memory 
 - **HTTPS Reverse Proxy**: Pass `X-Forwarded-Proto: https` so session cookies are issued with the `Secure` attribute.
 
 > **Disabling login (`-no-auth`)**  
-> Intended only behind an authenticating reverse proxy (e.g. Cloudflare Access, nginx with Basic Auth). When `-no-auth` is paired with a loopback listener, `netwho` still enforces a `Host` header check (`localhost`, `127.0.0.1`, or `[::1]`) to prevent DNS rebinding — configure your reverse proxy to rewrite `Host` to the upstream address (`proxy_set_header Host $proxy_host;` in nginx, or `header_up Host {upstream_hostport}` in Caddy), otherwise requests return `403`. When listening on a non-loopback address with `-no-auth`, anyone who can reach the port can view the panel (a startup warning is logged).
+> Intended only behind an authenticating reverse proxy (e.g. Cloudflare Access, nginx with Basic Auth). When `-no-auth` is paired with a loopback listener, NetWho still enforces a `Host` header check (`localhost`, `127.0.0.1`, or `[::1]`) to prevent DNS rebinding — configure your reverse proxy to rewrite `Host` to the upstream address (`proxy_set_header Host $proxy_host;` in nginx, or `header_up Host {upstream_hostport}` in Caddy), otherwise requests return `403`. When listening on a non-loopback address with `-no-auth`, anyone who can reach the port can view the panel (a startup warning is logged).
 
 ## Configuration
 
@@ -131,11 +131,11 @@ Pass flags via CLI or set `NETWHO_ARGS` in `/etc/default/netwho` (then run `syst
 | Docker containers | Docker Engine API + `/events` stream | Maps container IP / ID to container names, cleanly disambiguating reused IPs after ephemeral container exits. |
 | External NIC totals | `/proc/net/dev` | Default-route interfaces are summed as external traffic; internal bridges/tunnels (`docker0`, `wg0`) are shown for reference only. |
 
-**Direction & Forwarding**: Using conntrack's original and reply tuples, `netwho` distinguishes inbound services, outbound host processes, container DNAT, iptables port relays (counted in both directions as bytes traverse the NIC twice), and NAT/VPN forwarding. Loopback and host↔container internal traffic are excluded from external totals.
+**Direction & Forwarding**: Using conntrack's original and reply tuples, NetWho distinguishes inbound services, outbound host processes, container DNAT, iptables port relays (counted in both directions as bytes traverse the NIC twice), and NAT/VPN forwarding. Loopback and host↔container internal traffic are excluded from external totals.
 
 ### Verified Accuracy (Linux 6.8, conntrack + Docker)
 
-| Scenario | Actual Transfer | Attributed by `netwho` |
+| Scenario | Actual Transfer | Attributed by NetWho |
 |---|---|---|
 | Shell `curl` download | 50 MB | `curl` (Process) 50.59 MB |
 | `systemd-run --unit=bwtest-dl curl …` | 30 MB | `bwtest-dl` (systemd) 30.38 MB |
@@ -158,7 +158,7 @@ Attributed service totals typically match **96–100%** of external NIC counters
 
 - Requires **Linux** and **root** (`CAP_NET_ADMIN` + `/proc/<pid>/fd` visibility). Works on KVM / dedicated-kernel VPS; OpenVZ/LXC containers typically do not expose kernel conntrack.
 - Traffic matched by `NOTRACK` bypasses conntrack and appears under *Unattributed*.
-- Traffic occurring while `netwho` is stopped is not attributed (restarts baseline from current counters; brief restarts under 2 minutes retain NIC totals via saved state).
+- Traffic occurring while NetWho is stopped is not attributed (restarts baseline from current counters; brief restarts under 2 minutes retain NIC totals via saved state).
 - Port and remote IP breakdowns are stored at hourly granularity, so sub-hour time selections include data from the start of the current hour.
 - Long-lived connections established *before* `nf_conntrack_acct` was enabled lack byte counters until they reconnect (e.g. existing WireGuard handshakes or SSH sessions); their bytes appear under *Unattributed* until re-established.
 - Unserved inbound probes/scans are grouped under `Unidentified (Inbound)` with exact target ports visible in the service drill-down.
