@@ -2,6 +2,7 @@
 package web
 
 import (
+	"bytes"
 	"embed"
 	"encoding/json"
 	"io/fs"
@@ -19,6 +20,12 @@ import (
 
 //go:embed static
 var static embed.FS
+
+var (
+	bootViewAttr  = []byte(`data-view="boot"`)
+	appViewAttr   = []byte(`data-view="app"`)
+	loginViewAttr = []byte(`data-view="login"`)
+)
 
 type Config struct {
 	User, Password  string
@@ -50,6 +57,8 @@ func New(cfg Config, st *store.Store, a *agg.Agg, c collector.Collector) *Server
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	sub, _ := fs.Sub(static, "static")
+	mux.HandleFunc("GET /{$}", s.index)
+	mux.HandleFunc("GET /index.html", s.index)
 	mux.Handle("GET /", http.FileServerFS(sub))
 	mux.HandleFunc("GET /api/meta", s.meta)
 	mux.HandleFunc("GET /api/summary", s.summary)
@@ -60,6 +69,33 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/login", s.login)
 	mux.HandleFunc("POST /api/logout", s.logout)
 	return s.auth(mux)
+}
+
+func (s *Server) hasSession(r *http.Request) bool {
+	if s.cfg.NoAuth {
+		return true
+	}
+	c, err := r.Cookie(sessionCookie)
+	return err == nil && s.sess.valid(c.Value, time.Now())
+}
+
+// index serves index.html with the initial view stamped server-side so
+// unauthenticated visits render the login screen directly without flashing the dashboard.
+func (s *Server) index(w http.ResponseWriter, r *http.Request) {
+	raw, err := static.ReadFile("static/index.html")
+	if err != nil {
+		http.Error(w, "missing index.html", http.StatusInternalServerError)
+		return
+	}
+	view := loginViewAttr
+	if s.hasSession(r) {
+		view = appViewAttr
+	}
+	page := bytes.Replace(raw, bootViewAttr, view, 1)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Vary", "Cookie")
+	_, _ = w.Write(page)
 }
 
 // loopbackHost reports whether a Host header names this machine's loopback.
