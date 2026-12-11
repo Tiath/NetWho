@@ -3,19 +3,403 @@
 
 const $ = (id) => document.getElementById(id);
 const SVGNS = 'http://www.w3.org/2000/svg';
-const SLOTS = 8; // categorical slots; anything past them folds into "其他"
+const SLOTS = 8; // categorical slots; anything past them folds into "Other"
 const OTHER = '__other__';
-const KIND = {
-  systemd: 'systemd',
-  docker: 'Docker',
-  process: '进程',
-  kernel: '内核',
-  forward: '转发',
-  unknown: '未识别',
-};
 const VALID_RANGES = ['1h', '6h', '24h', '7d', '30d', 'month', 'custom'];
+const LANG_STORAGE_KEY = 'netwho.lang';
+
+// ---------- i18n (EN | 中文) ----------
+const I18N = {
+  zh: {
+    pageTitle: 'netwho · VPS 流量观测面板',
+    'lang.aria': '切换语言',
+    'host.connecting': '正在连接节点…',
+    'host.subDefault': 'VPS 服务级流量观测',
+    'action.refreshTitle': '立即刷新 (R)',
+    'action.refreshAria': '刷新数据',
+    'action.themeTitle': '切换浅色 / 深色主题',
+    'action.themeAria': '切换主题',
+    'action.logout': '退出',
+    'range.aria': '时间范围',
+    'range.1h': '1 小时',
+    'range.6h': '6 小时',
+    'range.24h': '24 小时',
+    'range.7d': '7 天',
+    'range.30d': '30 天',
+    'range.month': '计费周期',
+    'range.custom': '自定义',
+    'range.fromAria': '开始时间',
+    'range.to': '至',
+    'range.toAria': '结束时间',
+    'range.apply': '应用',
+    'kpi.aria': '关键指标',
+    'kpi.total': '总流量（网卡）',
+    'kpi.rx': '入站 · 下载',
+    'kpi.tx': '出站 · 上传',
+    'kpi.rate': '当前速率',
+    'kpi.rateWaiting': '等待实时采样…',
+    'kpi.billing': '本计费周期',
+    'kpi.unattr': '未归属对账',
+    'comp.title': '流量构成',
+    'comp.sub': '所选范围内各服务的入站与出站合计占比，点击服务可查看明细',
+    'chart.title': '各服务流量随时间变化',
+    'chart.subDefault': '轴线以上为入站，以下为出站；折线为网卡实测总量',
+    'chart.hintDefault': '悬停或点击图例聚焦服务',
+    'rank.title': '服务排行',
+    'rank.sub': '点击任意一行展开端口分布与 Top 对端 IP 明细',
+    'rank.searchPlaceholder': '搜索服务或端口…',
+    'rank.searchAria': '搜索服务或端口',
+    'col.service': '服务',
+    'col.type': '类型',
+    'col.rx': '入站',
+    'col.tx': '出站',
+    'col.total': '合计',
+    'col.share': '占比',
+    'col.rate': '实时 ↓ / ↑',
+    'col.ports': '主要端口',
+    'live.title': '实时速率（网卡）',
+    'live.subDefault': '最近 10 分钟',
+    'iface.title': '网络接口',
+    'iface.sub': '外网网卡计入总流量；docker0 / wg0 等内部网卡仅作参考',
+    'iface.colName': '网卡',
+    'iface.colRole': '类别',
+    'foot.note': '服务流量来自内核 conntrack 逐连接字节计数（IP 层）；网卡总量来自 /proc/net/dev（含以太网帧头、ARP 等），两者差值即「未归属」（正常约 2–5%）。本机回环及主机↔容器内部流量不计入总量。',
+    'key.refresh': '刷新',
+    'key.search': '搜索',
+    'key.close': '关闭',
+    'drawer.aria': '服务明细',
+    'drawer.closeAria': '关闭',
+    'drawer.closeTitle': '关闭 (Esc)',
+    'drawer.trend': '流量趋势',
+    'drawer.ports': '端口分布',
+    'drawer.colDir': '方向',
+    'drawer.colPort': '端口',
+    'drawer.remotes': '对端 IP（Top）',
+    'drawer.colIP': 'IP 地址',
+    'login.sub': 'VPS 服务级实时流量观测面板',
+    'login.userLabel': '用户名',
+    'login.passLabel': '密码',
+    'login.passPlaceholder': '输入访问密码',
+    'login.togglePassTitle': '显示 / 隐藏密码',
+    'login.showPassAria': '显示密码',
+    'login.hidePassAria': '隐藏密码',
+    'login.submit': '进入观测面板',
+    'login.verifying': '正在验证身份…',
+    'login.loadingData': '正在载入观测数据…',
+    'login.foot': 'HttpOnly 会话加密 · 本地内核直采',
+    'login.authNeeded': '需要登录',
+    'login.errEmpty': '请输入用户名和密码',
+    'login.errCreds': '用户名或密码错误，请重新输入',
+    kind: {
+      systemd: 'systemd',
+      docker: 'Docker',
+      process: '进程',
+      kernel: '内核',
+      forward: '转发',
+      unknown: '未识别',
+      fallback: '服务',
+    },
+    billMode: {
+      sum: '入+出',
+      out: '仅出站',
+      in: '仅入站',
+      max: '入出取大',
+    },
+    stepMin: (n) => `${n} 分钟`,
+    stepHour: (n) => `${n} 小时`,
+    stepDay: (n) => `${n} 天`,
+    portOther: (proto, isIn) => (isIn ? `其他 ${proto} 入` : `→ 其他 ${proto}`),
+    noExtIfaces: '无外网网卡',
+    hostSub: (ifaces, sec) => `${ifaces} · 采集 ${sec}s`,
+    probeOk: '运行中',
+    probeOff: '未启用',
+    statusPillAria: '查看采集探针状态',
+    statusOk: '采集正常',
+    statusWarn: '采集受限',
+    statusFlows: (n) => `${n} 连接`,
+    popoverTitle: '内核与容器探针',
+    probeConntrack: 'conntrack 跟踪',
+    probeAccounting: '连接字节计数',
+    probeEvents: '实时连接事件',
+    probeDocker: 'Docker 引擎映射',
+    loadFailed: (err) => `加载失败：${err}`,
+    attrPill: (p) => `已归属 ${p}`,
+    attrServicesTotal: '服务合计',
+    totalSplit: (rx, tx) => `↓ ${rx} 入站 · ↑ ${tx} 出站`,
+    noTraffic: '所选时间范围内暂无流量',
+    svcAttr: (v) => `服务归属 ${v}`,
+    unattrPct: (p) => `占网卡 ${p}`,
+    unattrGood: '对账正常',
+    unattrWarn: '差额偏高',
+    unattrCrit: '存在未跟踪',
+    unattrSub: (p) => `服务覆盖 ${p} · 差额含 L2 帧头、ARP 与未跟踪包`,
+    unattrNoNic: '无外网网卡数据，无法对账',
+    billProj: (v) => `预计月底 ${v}`,
+    billNearLimit: '⚠ 即将用尽 · ',
+    billOver80: '⚠ 已超 80% · ',
+    billNoQuota: '未设配额',
+    billNoQuotaSub: (start, end, rx, tx) => `计费周期：${start} – ${end}（↓ ${rx} · ↑ ${tx}）`,
+    rateWin: (sec) => `${sec}s 均值`,
+    rateSub: (r) => `合计 ${r} · 实时刷新`,
+    compTotal: (v) => `服务合计 ${v}`,
+    compEmpty: '所选范围内暂无已归属流量',
+    other: '其他',
+    otherWithCount: (n) => `其他 (${n})`,
+    otherTipTitle: (n) => `其他 ${n} 个服务`,
+    compTipTotal: '流量合计',
+    chartFocused: (name) => `已聚焦：${name}（点击图例取消）`,
+    chartNicLegend: '网卡实测总量',
+    chartSub: (step) => `每根柱 = ${step} · 轴线以上为入站，以下为出站 · 折线为网卡实测总量`,
+    chartEmpty: '暂无时间序列数据',
+    chartAria: '各服务入站与出站流量柱状图',
+    chartDirIn: '↓ 入站',
+    chartDirOut: '↑ 出站',
+    tipIn: '入站',
+    tipOut: '出站',
+    tipNic: '网卡总量',
+    tipUnattr: '未归属',
+    filterAll: '全部',
+    rankEmptyFiltered: '没有匹配筛选条件的服务',
+    rankEmptyAll: '所选范围内暂无流量数据',
+    ifaceEmpty: '暂无网卡数据',
+    ifaceExt: '外网 · 计入',
+    ifaceInt: '内部',
+    liveEmpty: '等待实时数据点…',
+    liveAria: '网卡实时速率曲线',
+    liveTipIn: '入站 ↓',
+    liveTipOut: '出站 ↑',
+    liveSub: (min, rx, tx) => `最近 ${min} 分钟 · 峰值 ↓ ${rx} / ↑ ${tx}`,
+    copied: (text) => `已复制 ${text}`,
+    copyFail: '复制失败，请手动选中复制',
+    drawerStatRx: '入站 · 下载',
+    drawerStatTx: '出站 · 上传',
+    drawerStatTotal: (share) => `合计 (${share})`,
+    drawerTrendMeta: (step) => `每柱 ${step}`,
+    drawerNoTrend: '暂无时间曲线',
+    drawerLoading: '加载中…',
+    drawerCount: (n) => `${n} 项`,
+    drawerDirIn: '入站',
+    drawerDirOut: '出站',
+    drawerNoPorts: '暂无端口明细',
+    drawerCopyIpTitle: '复制 IP',
+    drawerCopyIpAria: (ip) => `复制 ${ip}`,
+    drawerNoRemotes: '暂无对端 IP 明细',
+    otherRemote: '(其他)',
+    loginErrLocked: (ra) => {
+      const wait = ra > 60 ? `约 ${Math.ceil(ra / 60)} 分钟` : ra > 0 ? `${ra} 秒` : '几分钟';
+      return `登录失败次数过多，请 ${wait} 后再试`;
+    },
+    loginErrHttp: (status) => `登录失败（HTTP ${status}）`,
+    loginErrNet: (msg) => `网络连接异常：${msg}`,
+  },
+  en: {
+    pageTitle: 'netwho · VPS Traffic Panel',
+    'lang.aria': 'Switch language',
+    'host.connecting': 'Connecting…',
+    'host.subDefault': 'Per-service VPS traffic telemetry',
+    'action.refreshTitle': 'Refresh now (R)',
+    'action.refreshAria': 'Refresh data',
+    'action.themeTitle': 'Toggle light / dark theme',
+    'action.themeAria': 'Toggle theme',
+    'action.logout': 'Logout',
+    'range.aria': 'Time range',
+    'range.1h': '1h',
+    'range.6h': '6h',
+    'range.24h': '24h',
+    'range.7d': '7d',
+    'range.30d': '30d',
+    'range.month': 'Billing',
+    'range.custom': 'Custom',
+    'range.fromAria': 'Start time',
+    'range.to': 'to',
+    'range.toAria': 'End time',
+    'range.apply': 'Apply',
+    'kpi.aria': 'Key metrics',
+    'kpi.total': 'Total Traffic (NIC)',
+    'kpi.rx': 'Inbound · Rx',
+    'kpi.tx': 'Outbound · Tx',
+    'kpi.rate': 'Live Rate',
+    'kpi.rateWaiting': 'Waiting for live samples…',
+    'kpi.billing': 'Billing Cycle',
+    'kpi.unattr': 'Unattributed Traffic',
+    'comp.title': 'Traffic Breakdown',
+    'comp.sub': 'Combined inbound and outbound share by service. Click a service for details.',
+    'chart.title': 'Traffic Over Time by Service',
+    'chart.subDefault': 'Inbound above axis, outbound below; dashed line shows measured NIC total',
+    'chart.hintDefault': 'Hover or click legend to focus',
+    'rank.title': 'Top Services',
+    'rank.sub': 'Click any row to inspect port distribution and top remote IPs',
+    'rank.searchPlaceholder': 'Filter services or ports…',
+    'rank.searchAria': 'Filter services or ports',
+    'col.service': 'Service',
+    'col.type': 'Type',
+    'col.rx': 'Inbound',
+    'col.tx': 'Outbound',
+    'col.total': 'Total',
+    'col.share': 'Share',
+    'col.rate': 'Live ↓ / ↑',
+    'col.ports': 'Top Ports',
+    'live.title': 'Live Throughput (NIC)',
+    'live.subDefault': 'Last 10 minutes',
+    'iface.title': 'Network Interfaces',
+    'iface.sub': 'External NICs count toward totals; internal interfaces like docker0 / wg0 are shown for reference',
+    'iface.colName': 'Interface',
+    'iface.colRole': 'Role',
+    'foot.note': 'Per-service traffic is counted per connection via kernel conntrack (IP layer); NIC totals come from /proc/net/dev (including L2 headers, ARP, etc.). The difference is shown as Unattributed (typically 2–5%). Loopback and host↔container internal traffic are excluded.',
+    'key.refresh': 'Refresh',
+    'key.search': 'Search',
+    'key.close': 'Close',
+    'drawer.aria': 'Service details',
+    'drawer.closeAria': 'Close',
+    'drawer.closeTitle': 'Close (Esc)',
+    'drawer.trend': 'Traffic Trend',
+    'drawer.ports': 'Ports',
+    'drawer.colDir': 'Dir',
+    'drawer.colPort': 'Port',
+    'drawer.remotes': 'Top Remote IPs',
+    'drawer.colIP': 'IP Address',
+    'login.sub': 'Per-Service VPS Traffic Telemetry Panel',
+    'login.userLabel': 'Username',
+    'login.passLabel': 'Password',
+    'login.passPlaceholder': 'Enter access password',
+    'login.togglePassTitle': 'Show / hide password',
+    'login.showPassAria': 'Show password',
+    'login.hidePassAria': 'Hide password',
+    'login.submit': 'Sign In',
+    'login.verifying': 'Authenticating…',
+    'login.loadingData': 'Loading telemetry…',
+    'login.foot': 'HttpOnly Session Auth · Local Kernel Telemetry',
+    'login.authNeeded': 'Authentication required',
+    'login.errEmpty': 'Please enter both username and password',
+    'login.errCreds': 'Invalid username or password',
+    kind: {
+      systemd: 'systemd',
+      docker: 'Docker',
+      process: 'Process',
+      kernel: 'Kernel',
+      forward: 'Forward',
+      unknown: 'Unknown',
+      fallback: 'Service',
+    },
+    billMode: {
+      sum: 'In + Out',
+      out: 'Outbound',
+      in: 'Inbound',
+      max: 'Max(In, Out)',
+    },
+    stepMin: (n) => `${n} min`,
+    stepHour: (n) => `${n} hr`,
+    stepDay: (n) => (n === 1 ? '1 day' : `${n} days`),
+    portOther: (proto, isIn) => (isIn ? `other ${proto} in` : `→ other ${proto}`),
+    noExtIfaces: 'No external NIC',
+    hostSub: (ifaces, sec) => `${ifaces} · Poll ${sec}s`,
+    probeOk: 'Active',
+    probeOff: 'Inactive',
+    statusPillAria: 'View collector probe status',
+    statusOk: 'Healthy',
+    statusWarn: 'Degraded',
+    statusFlows: (n) => (n === 1 ? '1 flow' : `${n} flows`),
+    popoverTitle: 'Kernel & Container Probes',
+    probeConntrack: 'Conntrack tracking',
+    probeAccounting: 'Flow byte accounting',
+    probeEvents: 'Live flow events',
+    probeDocker: 'Docker engine mapping',
+    loadFailed: (err) => `Load failed: ${err}`,
+    attrPill: (p) => `${p} attributed`,
+    attrServicesTotal: 'Services total',
+    totalSplit: (rx, tx) => `↓ ${rx} in · ↑ ${tx} out`,
+    noTraffic: 'No traffic in selected range',
+    svcAttr: (v) => `Attributed ${v}`,
+    unattrPct: (p) => `${p} of NIC`,
+    unattrGood: 'Normal',
+    unattrWarn: 'Elevated',
+    unattrCrit: 'Untracked',
+    unattrSub: (p) => `${p} covered · Diff includes L2 headers, ARP & untracked packets`,
+    unattrNoNic: 'No external NIC data to reconcile',
+    billProj: (v) => `Projected ${v}`,
+    billNearLimit: '⚠ Near limit · ',
+    billOver80: '⚠ Over 80% · ',
+    billNoQuota: 'No quota',
+    billNoQuotaSub: (start, end, rx, tx) => `Cycle: ${start} – ${end} (↓ ${rx} · ↑ ${tx})`,
+    rateWin: (sec) => `${sec}s avg`,
+    rateSub: (r) => `Total ${r} · Live`,
+    compTotal: (v) => `Attributed ${v}`,
+    compEmpty: 'No attributed traffic in selected range',
+    other: 'Other',
+    otherWithCount: (n) => `Other (${n})`,
+    otherTipTitle: (n) => (n === 1 ? '1 other service' : `Other ${n} services`),
+    compTipTotal: 'Total traffic',
+    chartFocused: (name) => `Focused: ${name} (click legend to clear)`,
+    chartNicLegend: 'Measured NIC total',
+    chartSub: (step) => `${step} per bar · Inbound above, outbound below · Dashed line = NIC total`,
+    chartEmpty: 'No time-series data',
+    chartAria: 'Inbound and outbound traffic chart by service',
+    chartDirIn: '↓ Inbound',
+    chartDirOut: '↑ Outbound',
+    tipIn: 'In',
+    tipOut: 'Out',
+    tipNic: 'NIC Total',
+    tipUnattr: 'Unattributed',
+    filterAll: 'All',
+    rankEmptyFiltered: 'No services match the current filter',
+    rankEmptyAll: 'No traffic data in selected range',
+    ifaceEmpty: 'No interface data',
+    ifaceExt: 'External · Counted',
+    ifaceInt: 'Internal',
+    liveEmpty: 'Waiting for live samples…',
+    liveAria: 'Live NIC throughput chart',
+    liveTipIn: 'Inbound ↓',
+    liveTipOut: 'Outbound ↑',
+    liveSub: (min, rx, tx) => `Last ${min} min · Peak ↓ ${rx} / ↑ ${tx}`,
+    copied: (text) => `Copied ${text}`,
+    copyFail: 'Copy failed, please copy manually',
+    drawerStatRx: 'Inbound · Rx',
+    drawerStatTx: 'Outbound · Tx',
+    drawerStatTotal: (share) => `Total (${share})`,
+    drawerTrendMeta: (step) => `${step} / bar`,
+    drawerNoTrend: 'No timeline data',
+    drawerLoading: 'Loading…',
+    drawerCount: (n) => (n === 1 ? '1 item' : `${n} items`),
+    drawerDirIn: 'In',
+    drawerDirOut: 'Out',
+    drawerNoPorts: 'No port details',
+    drawerCopyIpTitle: 'Copy IP',
+    drawerCopyIpAria: (ip) => `Copy ${ip}`,
+    drawerNoRemotes: 'No remote IP details',
+    otherRemote: '(Other)',
+    loginErrLocked: (ra) => {
+      const wait = ra > 60 ? `about ${Math.ceil(ra / 60)} min` : ra > 0 ? `${ra}s` : 'a few minutes';
+      return `Too many failed attempts. Try again in ${wait}.`;
+    },
+    loginErrHttp: (status) => `Sign in failed (HTTP ${status})`,
+    loginErrNet: (msg) => `Network error: ${msg}`,
+  },
+};
+
+function detectBrowserLang() {
+  const list = (navigator.languages && navigator.languages.length)
+    ? navigator.languages
+    : [navigator.language || navigator.userLanguage || ''];
+  for (const item of list) {
+    const code = String(item || '').toLowerCase();
+    if (code === 'zh' || code.startsWith('zh-') || code.startsWith('zh_')) return 'zh';
+    if (code === 'en' || code.startsWith('en-') || code.startsWith('en_')) return 'en';
+  }
+  return 'en';
+}
+
+function loadInitialLang() {
+  try {
+    const saved = localStorage.getItem(LANG_STORAGE_KEY);
+    if (saved === 'en' || saved === 'zh') return saved;
+  } catch {}
+  const preset = document.documentElement.getAttribute('data-lang');
+  if (preset === 'en' || preset === 'zh') return preset;
+  return detectBrowserLang();
+}
 
 const state = {
+  lang: loadInitialLang(),
   range: '24h',
   from: 0,
   to: 0,
@@ -25,6 +409,10 @@ const state = {
   billing: null,
   live: null,
   selected: null,
+  detailCache: null,
+  lastErr: null,
+  loginPhase: 'idle',
+  loginErr: null,
   focusKey: null,
   hoverKey: null,
   kindFilter: 'all',
@@ -38,6 +426,133 @@ const state = {
   toastTimer: null,
   drawerCloseTimer: null,
 };
+
+function dict() {
+  return I18N[state.lang] || I18N.en;
+}
+function t(key, ...args) {
+  const v = dict()[key];
+  return typeof v === 'function' ? v(...args) : (v ?? key);
+}
+function kindLabel(kind) {
+  return dict().kind[kind] || kind || dict().kind.fallback;
+}
+function svcName(name) {
+  if (!name || state.lang !== 'en') return name;
+  if (name === '未识别 (入站)') return 'Unidentified (Inbound)';
+  if (name === '未识别 (出站)') return 'Unidentified (Outbound)';
+  if (name === '路由转发') return 'Routed Forward';
+  let m = name.match(/^NAT 转发 \((.+)\)$/);
+  if (m) return `NAT Forward (${m[1]})`;
+  m = name.match(/^容器 \((.+), 已退出\)$/);
+  if (m) return `Container (${m[1]}, exited)`;
+  if (name.startsWith('端口中转 ')) return 'Port Relay ' + name.slice(5);
+  if (name.startsWith('内核 ')) return 'Kernel ' + name.slice(3);
+  return name;
+}
+function remoteLabel(ip) {
+  if (ip === '(其他)') return t('otherRemote');
+  return ip;
+}
+function localizeWarning(w) {
+  if (!w || state.lang !== 'en') return w;
+  if (w === '演示模式：数据为模拟生成') return 'Demo mode: simulated data';
+  if (w.startsWith('nf_conntrack_acct 未开启')) {
+    return 'nf_conntrack_acct is off; per-service traffic will be 0 (drop -ensure-conntrack=false to enable automatically)';
+  }
+  if (w.startsWith('无法开启 nf_conntrack_acct: ')) {
+    return 'Failed to enable nf_conntrack_acct: ' + w.slice('无法开启 nf_conntrack_acct: '.length);
+  }
+  if (w.startsWith('未找到 nft 命令')) {
+    return 'nft command not found: install nftables if no firewall/Docker enables conntrack';
+  }
+  if (w.startsWith('添加 nft conntrack 钩子失败: ')) {
+    return 'Failed to add nft conntrack hook: ' + w.slice('添加 nft conntrack 钩子失败: '.length);
+  }
+  return w;
+}
+
+function updatePassToggleAria() {
+  const input = $('lPass');
+  const btn = $('togglePass');
+  if (!input || !btn) return;
+  btn.setAttribute('aria-label', input.type === 'text' ? t('login.hidePassAria') : t('login.showPassAria'));
+}
+
+function updateLoginButtonLabel() {
+  const lbl = $('loginSubmit')?.querySelector('.btn-label');
+  if (!lbl) return;
+  const key = state.loginPhase === 'verifying'
+    ? 'login.verifying'
+    : state.loginPhase === 'loading'
+      ? 'login.loadingData'
+      : 'login.submit';
+  lbl.textContent = t(key);
+}
+
+function applyStaticI18n() {
+  const d = dict();
+  document.documentElement.setAttribute('data-lang', state.lang);
+  document.documentElement.lang = state.lang === 'zh' ? 'zh-CN' : 'en';
+  document.title = d.pageTitle;
+
+  for (const btn of document.querySelectorAll('.lang-tab')) {
+    const active = btn.dataset.lang === state.lang;
+    btn.setAttribute('aria-selected', String(active));
+    btn.setAttribute('tabindex', active ? '0' : '-1');
+  }
+  for (const el of document.querySelectorAll('[data-i18n]')) {
+    const v = d[el.dataset.i18n];
+    if (typeof v === 'string') el.textContent = v;
+  }
+  for (const el of document.querySelectorAll('[data-i18n-placeholder]')) {
+    const v = d[el.dataset.i18nPlaceholder];
+    if (typeof v === 'string') el.placeholder = v;
+  }
+  for (const el of document.querySelectorAll('[data-i18n-title]')) {
+    const v = d[el.dataset.i18nTitle];
+    if (typeof v === 'string') el.title = v;
+  }
+  for (const el of document.querySelectorAll('[data-i18n-aria]')) {
+    const v = d[el.dataset.i18nAria];
+    if (typeof v === 'string') el.setAttribute('aria-label', v);
+  }
+  updatePassToggleAria();
+  updateLoginButtonLabel();
+}
+
+function setLang(lang, persist = true) {
+  if (lang !== 'en' && lang !== 'zh') return;
+  if (persist) {
+    try { localStorage.setItem(LANG_STORAGE_KEY, lang); } catch {}
+  }
+  const changed = state.lang !== lang;
+  state.lang = lang;
+  applyStaticI18n();
+  if (!changed) return;
+
+  if (state.loginErr) renderLoginErr(false);
+  if (!state.loggedOut) {
+    if (state.summary) {
+      renderAll();
+    } else if (state.meta || state.lastErr) {
+      renderStatus(state.lastErr);
+    }
+    if (state.live) {
+      renderLive();
+      renderRates();
+    }
+    if (state.selected) {
+      renderDetailView(state.selected);
+      if (state.detailCache && state.detailCache.key === state.selected) {
+        renderDetailTables(state.detailCache.data);
+      } else {
+        openDetail(state.selected, false);
+      }
+    }
+    requestAnimationFrame(() => positionSegThumb(true));
+  }
+}
 
 // ---------- formatting ----------
 function splitBytes(b, digits) {
@@ -86,13 +601,13 @@ function fmtTime(sec, withDate, withTime = true) {
   return withDate ? `${date} ${time}` : time;
 }
 function fmtStep(sec) {
-  if (sec < 3600) return `${Math.round(sec / 60)} 分钟`;
-  if (sec < 86400) return `${Math.round(sec / 3600)} 小时`;
-  return `${Math.round(sec / 86400)} 天`;
+  if (sec < 3600) return t('stepMin', Math.round(sec / 60));
+  if (sec < 86400) return t('stepHour', Math.round(sec / 3600));
+  return t('stepDay', Math.round(sec / 86400));
 }
 function portLabel(p) {
   if (p.port === 0 && (p.proto === 'tcp' || p.proto === 'udp')) {
-    return p.dir === 'in' ? `其他 ${p.proto} 入` : `→ 其他 ${p.proto}`;
+    return t('portOther', p.proto, p.dir === 'in');
   }
   return p.dir === 'in' ? `${p.proto}/${p.port}` : `→ ${p.proto}/${p.port}`;
 }
@@ -164,7 +679,7 @@ function toggleTheme() {
   if (state.series && !state.loggedOut) {
     renderMainChart();
     renderLive();
-    if (state.selected) openDetail(state.selected, false);
+    if (state.selected) renderDetailView(state.selected);
   }
 }
 function showToast(msg) {
@@ -207,7 +722,7 @@ async function getJSON(url) {
   const r = await fetch(url, { cache: 'no-store' });
   if (r.status === 401) {
     showLogin();
-    throw new AuthError('需要登录');
+    throw new AuthError(t('login.authNeeded'));
   }
   if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
   return r.json();
@@ -258,12 +773,14 @@ async function loadAll() {
   try {
     await fetchDashboardData();
     if (state.loggedOut) return;
+    state.lastErr = null;
     renderAll();
     if (state.selected) openDetail(state.selected, false);
   } catch (e) {
     if (e instanceof AuthError) return;
     console.error(e);
-    renderStatus(String(e));
+    state.lastErr = String(e);
+    renderStatus(state.lastErr);
   } finally {
     $('main').classList.remove('loading');
     $('refreshBtn')?.classList.remove('spinning');
@@ -326,9 +843,9 @@ function renderStatus(err) {
 
   if (m) {
     const st = m.status;
-    const ifaces = st.external_ifaces?.join(', ') || '无外网网卡';
+    const ifaces = st.external_ifaces?.join(', ') || t('noExtIfaces');
     $('host').textContent = st.hostname;
-    $('hostSub').textContent = `${ifaces} · 采集 ${m.interval_sec}s`;
+    $('hostSub').textContent = t('hostSub', ifaces, m.interval_sec);
 
     const allOk = st.conntrack && st.accounting && st.events;
     dot.className = 'pulse-dot' + (err ? ' err' : !allOk || (st.warnings?.length) ? ' warn' : '');
@@ -338,27 +855,28 @@ function renderStatus(err) {
       h('span', {}, name),
       h('span', { class: 'sp-state ' + (ok ? 'ok' : 'off') },
         h('i', { class: 'sp-dot' }),
-        ok ? '运行中' : '未启用'),
+        ok ? t('probeOk') : t('probeOff')),
     );
 
     const statusWrap = h('div', { class: 'status-wrap' },
-      h('button', { type: 'button', class: 'status-pill', 'aria-label': '查看采集探针状态' },
+      h('button', { type: 'button', class: 'status-pill', 'aria-label': t('statusPillAria') },
         h('i', { class: 'pulse-dot' + (!allOk ? ' warn' : '') }),
-        h('span', {}, allOk ? '采集正常' : '采集受限'),
+        h('span', {}, allOk ? t('statusOk') : t('statusWarn')),
         h('span', { class: 'st-div', 'aria-hidden': 'true' }),
-        h('span', { class: 'st-flows' }, `${st.tracked_flows ?? 0} 连接`),
+        h('span', { class: 'st-flows' }, t('statusFlows', st.tracked_flows ?? 0)),
       ),
       h('div', { class: 'status-popover', role: 'tooltip' },
-        h('div', { class: 'sp-title' }, '内核与容器探针'),
-        probeRow('conntrack 跟踪', st.conntrack),
-        probeRow('连接字节计数', st.accounting),
-        probeRow('实时连接事件', st.events),
-        probeRow('Docker 引擎映射', st.docker),
+        h('div', { class: 'sp-title' }, t('popoverTitle')),
+        probeRow(t('probeConntrack'), st.conntrack),
+        probeRow(t('probeAccounting'), st.accounting),
+        probeRow(t('probeEvents'), st.events),
+        probeRow(t('probeDocker'), st.docker),
       ),
     );
     box.append(statusWrap);
 
-    for (const w of st.warnings || []) {
+    for (const rawWarn of st.warnings || []) {
+      const w = localizeWarning(rawWarn);
       box.append(h('span', { class: 'chip warn', title: w },
         h('i', { class: 'dot', style: 'background:var(--warning)' }), w));
     }
@@ -366,7 +884,7 @@ function renderStatus(err) {
   if (err) {
     dot.className = 'pulse-dot err';
     box.append(h('span', { class: 'chip err' },
-      h('i', { class: 'dot', style: 'background:var(--critical)' }), '加载失败：' + err));
+      h('i', { class: 'dot', style: 'background:var(--critical)' }), t('loadFailed', err)));
   }
 }
 
@@ -382,7 +900,7 @@ function renderKPIs() {
 
   setMetricBytes($('kTotal'), total);
   const attrRatio = nicT ? Math.min(1, attT / nicT) : 1;
-  $('kAttrPill').textContent = nicT ? `已归属 ${pct(attrRatio)}` : '服务合计';
+  $('kAttrPill').textContent = nicT ? t('attrPill', pct(attrRatio)) : t('attrServicesTotal');
 
   const rxShare = total ? dispRx / total : 0.5;
   const txShare = total ? dispTx / total : 0.5;
@@ -390,54 +908,54 @@ function renderKPIs() {
   splitBar.children[0].style.width = `${(rxShare * 100).toFixed(1)}%`;
   splitBar.children[1].style.width = `${(txShare * 100).toFixed(1)}%`;
   $('kTotalSub').textContent = total
-    ? `↓ ${pct(rxShare)} 入站 · ↑ ${pct(txShare)} 出站`
-    : '所选时间范围内暂无流量';
+    ? t('totalSplit', pct(rxShare), pct(txShare))
+    : t('noTraffic');
 
   setMetricBytes($('kRx'), dispRx);
   $('kRxShare').textContent = total ? pct(rxShare) : '';
-  $('kRxSub').textContent = `服务归属 ${fmtBytes(attRx)}`;
+  $('kRxSub').textContent = t('svcAttr', fmtBytes(attRx));
 
   setMetricBytes($('kTx'), dispTx);
   $('kTxShare').textContent = total ? pct(txShare) : '';
-  $('kTxSub').textContent = `服务归属 ${fmtBytes(attTx)}`;
+  $('kTxSub').textContent = t('svcAttr', fmtBytes(attTx));
 
   const u = Math.max(0, nicT - attT);
   const uRatio = nicT ? u / nicT : 0;
   if (nicT) {
     setMetricBytes($('kUnattr'), u);
-    $('kUnattrPct').textContent = `占网卡 ${pct(uRatio)}`;
+    $('kUnattrPct').textContent = t('unattrPct', pct(uRatio));
     const badge = $('kUnattrBadge');
     badge.hidden = false;
     if (uRatio <= 0.08) {
       badge.className = 'badge-soft good';
-      badge.textContent = '对账正常';
+      badge.textContent = t('unattrGood');
     } else if (uRatio <= 0.20) {
       badge.className = 'badge-soft warn';
-      badge.textContent = '差额偏高';
+      badge.textContent = t('unattrWarn');
     } else {
       badge.className = 'badge-soft crit';
-      badge.textContent = '存在未跟踪';
+      badge.textContent = t('unattrCrit');
     }
     $('kAttrMeter').firstElementChild.style.width = `${Math.min(100, attrRatio * 100).toFixed(1)}%`;
-    $('kUnattrSub').textContent = `服务覆盖 ${pct(attrRatio)} · 差额含 L2 帧头、ARP 与未跟踪包`;
+    $('kUnattrSub').textContent = t('unattrSub', pct(attrRatio));
   } else {
     $('kUnattr').textContent = '–';
     $('kUnattrPct').textContent = '';
     $('kUnattrBadge').hidden = true;
     $('kAttrMeter').firstElementChild.style.width = '0%';
-    $('kUnattrSub').textContent = '无外网网卡数据，无法对账';
+    $('kUnattrSub').textContent = t('unattrNoNic');
   }
 
   const b = state.billing;
   if (!b) return;
-  const modeLabel = { sum: '入+出', out: '仅出站', in: '仅入站', max: '入出取大' }[b.mode] || b.mode;
+  const modeLabel = dict().billMode[b.mode] || b.mode;
   const modeEl = $('kBillMode');
   modeEl.hidden = false;
   modeEl.className = 'badge-soft';
   modeEl.textContent = modeLabel;
 
   setMetricBytes($('kBill'), b.used);
-  $('kBillProj').textContent = b.projected ? `预计月底 ${fmtBytes(b.projected)}` : '';
+  $('kBillProj').textContent = b.projected ? t('billProj', fmtBytes(b.projected)) : '';
 
   const meter = $('kBillMeter');
   if (b.quota > 0) {
@@ -446,18 +964,18 @@ function renderKPIs() {
     meter.className = 'meter' + (r >= 0.95 ? ' critical' : r >= 0.8 ? ' warning' : '');
     meter.firstElementChild.style.width = `${Math.min(100, r * 100).toFixed(1)}%`;
     $('kBillRatio').textContent = `${pct(r)} / ${fmtBytes(b.quota)}`;
-    const flag = r >= 0.95 ? '⚠ 即将用尽 · ' : r >= 0.8 ? '⚠ 已超 80% · ' : '';
+    const flag = r >= 0.95 ? t('billNearLimit') : r >= 0.8 ? t('billOver80') : '';
     $('kBillSub').textContent = `${flag}${fmtTime(b.start, true, false)} – ${fmtTime(b.end, true, false)}`;
   } else {
     meter.hidden = true;
-    $('kBillRatio').textContent = '未设配额';
-    $('kBillSub').textContent = `计费周期：${fmtTime(b.start, true, false)} – ${fmtTime(b.end, true, false)}（↓ ${fmtBytes(b.rx)} · ↑ ${fmtBytes(b.tx)}）`;
+    $('kBillRatio').textContent = t('billNoQuota');
+    $('kBillSub').textContent = t('billNoQuotaSub', fmtTime(b.start, true, false), fmtTime(b.end, true, false), fmtBytes(b.rx), fmtBytes(b.tx));
   }
 }
 
 function grouped(list, val) {
   const top = [];
-  const rest = { key: OTHER, name: '其他', kind: '', v: 0, n: 0 };
+  const rest = { key: OTHER, name: t('other'), kind: '', v: 0, n: 0 };
   for (const x of list) {
     if (state.topKeys.includes(x.key)) top.push({ ...x, v: val(x) });
     else { rest.v += val(x); rest.n++; }
@@ -482,10 +1000,10 @@ function renderComposition() {
   const lg = $('compLegend');
   bar.replaceChildren();
   lg.replaceChildren();
-  $('compTotal').textContent = total ? `服务合计 ${fmtBytes(total)}` : '';
+  $('compTotal').textContent = total ? t('compTotal', fmtBytes(total)) : '';
 
   if (!total) {
-    bar.append(h('span', { class: 'muted', style: 'margin:auto;font-size:11.5px' }, '所选范围内暂无已归属流量'));
+    bar.append(h('span', { class: 'muted', style: 'margin:auto;font-size:11.5px' }, t('compEmpty')));
     return;
   }
 
@@ -493,7 +1011,7 @@ function renderComposition() {
   for (const p of parts) {
     const share = p.v / total;
     const isOther = p.key === OTHER;
-    const labelName = isOther ? `其他 (${p.n})` : p.name;
+    const labelName = isOther ? t('otherWithCount', p.n) : svcName(p.name);
     const div = h('div', {
       class: 'comp-seg',
       'data-key': p.key,
@@ -503,8 +1021,8 @@ function renderComposition() {
     });
 
     const tipFor = () => [
-      { t: isOther ? `其他 ${p.n} 个服务` : p.name },
-      { key: p.key, name: '流量合计', v: fmtBytes(p.v), v2: pct(share) },
+      { t: isOther ? t('otherTipTitle', p.n) : svcName(p.name) },
+      { key: p.key, name: t('compTipTotal'), v: fmtBytes(p.v), v2: pct(share) },
     ];
     div.addEventListener('pointermove', (e) => { highlightComposition(p.key); showTip(e, tipFor()); });
     div.addEventListener('pointerleave', () => { highlightComposition(null); hideTip(); });
@@ -543,10 +1061,10 @@ function applyChartHighlight() {
   const hint = $('chartHint');
   if (state.focusKey) {
     const svc = state.summary?.services.find((x) => x.key === state.focusKey);
-    const name = state.focusKey === OTHER ? '其他' : (svc?.name || state.focusKey);
-    hint.textContent = `已聚焦：${name}（点击图例取消）`;
+    const name = state.focusKey === OTHER ? t('other') : svcName(svc?.name || state.focusKey);
+    hint.textContent = t('chartFocused', name);
   } else {
-    hint.textContent = '悬停或点击图例聚焦服务';
+    hint.textContent = t('chart.hintDefault');
   }
 }
 
@@ -561,7 +1079,7 @@ function renderLegend() {
       'data-key': p.key,
     },
       h('i', { style: `background:${colorOf(p.key)}` }),
-      p.key === OTHER ? `其他 (${p.n})` : p.name,
+      p.key === OTHER ? t('otherWithCount', p.n) : svcName(p.name),
     );
     btn.addEventListener('pointerenter', () => { state.hoverKey = p.key; applyChartHighlight(); });
     btn.addEventListener('pointerleave', () => { state.hoverKey = null; applyChartHighlight(); });
@@ -574,7 +1092,7 @@ function renderLegend() {
   lg.append(
     h('span', { class: 'legend-item nic-ref' },
       h('i', { class: 'line', style: 'background:var(--nic)' }),
-      '网卡实测总量',
+      t('chartNicLegend'),
     ),
   );
   applyChartHighlight();
@@ -585,11 +1103,11 @@ function seriesLayers(ser) {
   const byKey = Object.fromEntries(ser.services.map((x) => [x.key, x]));
   const n = ser.ts.length;
   const layers = [];
-  const other = { key: OTHER, name: '其他', rx: new Array(n).fill(0), tx: new Array(n).fill(0) };
+  const other = { key: OTHER, name: t('other'), rx: new Array(n).fill(0), tx: new Array(n).fill(0) };
   for (const k of order) {
     const x = byKey[k];
     if (!x) continue;
-    if (state.topKeys.includes(k)) layers.push({ key: k, name: x.name, rx: x.rx, tx: x.tx });
+    if (state.topKeys.includes(k)) layers.push({ key: k, name: svcName(x.name), rx: x.rx, tx: x.tx });
     else {
       for (let i = 0; i < n; i++) {
         other.rx[i] += x.rx[i];
@@ -604,7 +1122,7 @@ function seriesLayers(ser) {
 function renderMainChart() {
   const ser = state.series;
   if (!ser) return;
-  $('chartSub').textContent = `每根柱 = ${fmtStep(ser.step)} · 轴线以上为入站，以下为出站 · 折线为网卡实测总量`;
+  $('chartSub').textContent = t('chartSub', fmtStep(ser.step));
   drawMirror($('chart'), { ts: ser.ts, step: ser.step, layers: seriesLayers(ser), nic: ser.nic });
   applyChartHighlight();
 }
@@ -649,7 +1167,7 @@ function drawMirror(el, { ts, step, layers, nic }) {
   el.replaceChildren();
   el.classList.remove('col-hover');
   if (!ts || !ts.length) {
-    el.append(h('div', { class: 'chart-empty' }, '暂无时间序列数据'));
+    el.append(h('div', { class: 'chart-empty' }, t('chartEmpty')));
     return;
   }
   const W = el.clientWidth || 800;
@@ -671,7 +1189,7 @@ function drawMirror(el, { ts, step, layers, nic }) {
   const k = ph / (topV + botV);
   const y0 = m.t + topV * k;
 
-  const svg = s('svg', { width: W, height: H, role: 'img', 'aria-label': '各服务入站与出站流量柱状图' });
+  const svg = s('svg', { width: W, height: H, role: 'img', 'aria-label': t('chartAria') });
 
   // Gridlines & Y labels
   for (let v = -botV; v <= topV + 1e-9; v += tick) {
@@ -741,9 +1259,9 @@ function drawMirror(el, { ts, step, layers, nic }) {
 
   // Direction labels clear of outer gridlines
   const lblIn = s('text', { class: 'dirlabel rx', x: m.l + 6, y: m.t + 13 });
-  lblIn.textContent = '↓ 入站';
+  lblIn.textContent = t('chartDirIn');
   const lblOut = s('text', { class: 'dirlabel tx', x: m.l + 6, y: H - m.b - 7 });
-  lblOut.textContent = '↑ 出站';
+  lblOut.textContent = t('chartDirOut');
   svg.append(lblIn, lblOut);
 
   // X axis labels
@@ -785,11 +1303,11 @@ function drawMirror(el, { ts, step, layers, nic }) {
       }
       if (nic) {
         r.push({ sep: true });
-        r.push({ line: 'var(--nic)', name: '网卡总量', v: fmtBytes(nic.rx[i]), v2: fmtBytes(nic.tx[i]) });
+        r.push({ line: 'var(--nic)', name: t('tipNic'), v: fmtBytes(nic.rx[i]), v2: fmtBytes(nic.tx[i]) });
         const ar = sumAt('rx', i), at = sumAt('tx', i);
         r.push({
           line: 'transparent',
-          name: '未归属',
+          name: t('tipUnattr'),
           v: fmtBytes(Math.max(0, nic.rx[i] - ar)),
           v2: fmtBytes(Math.max(0, nic.tx[i] - at)),
         });
@@ -846,8 +1364,8 @@ function renderKindFilters() {
     });
     return b;
   };
-  wrap.append(mkPill('all', '全部'));
-  for (const k of kinds) wrap.append(mkPill(k, KIND[k] || k));
+  wrap.append(mkPill('all', t('filterAll')));
+  for (const k of kinds) wrap.append(mkPill(k, kindLabel(k)));
 }
 
 function updateSortHeaders() {
@@ -873,8 +1391,8 @@ function renderRank() {
   const filtered = all.filter((x) => {
     if (state.kindFilter !== 'all' && x.kind !== state.kindFilter) return false;
     if (!q) return true;
-    if (x.name.toLowerCase().includes(q)) return true;
-    if ((KIND[x.kind] || x.kind).toLowerCase().includes(q)) return true;
+    if (x.name.toLowerCase().includes(q) || svcName(x.name).toLowerCase().includes(q)) return true;
+    if (kindLabel(x.kind).toLowerCase().includes(q) || (x.kind || '').toLowerCase().includes(q)) return true;
     return (x.ports || []).some((p) => portLabel(p).toLowerCase().includes(q) || String(p.port).includes(q));
   });
 
@@ -884,9 +1402,10 @@ function renderRank() {
   };
 
   const dir = state.sortDir === 'asc' ? 1 : -1;
+  const locale = state.lang === 'zh' ? 'zh-CN' : 'en';
   filtered.sort((a, b) => {
     switch (state.sortKey) {
-      case 'name': return a.name.localeCompare(b.name) * dir;
+      case 'name': return svcName(a.name).localeCompare(svcName(b.name), locale) * dir;
       case 'rx': return (a.rx - b.rx) * dir;
       case 'tx': return (a.tx - b.tx) * dir;
       case 'rate': return (rateTotal(a.key) - rateTotal(b.key)) * dir;
@@ -899,13 +1418,13 @@ function renderRank() {
 
   if (!filtered.length) {
     body.append(h('tr', {}, h('td', { colspan: 9, class: 'muted', style: 'text-align:center;padding:28px' },
-      all.length ? '没有匹配筛选条件的服务' : '所选范围内暂无流量数据')));
+      all.length ? t('rankEmptyFiltered') : t('rankEmptyAll'))));
     return;
   }
 
   for (const x of filtered) {
-    const t = x.rx + x.tx;
-    const share = total ? t / total : 0;
+    const tBytes = x.rx + x.tx;
+    const share = total ? tBytes / total : 0;
     const ports = (x.ports || []).slice(0, 3);
     const portCell = ports.length
       ? h('span', { class: 'port-list' }, ...ports.map((p) => h('span', { class: 'port-chip' }, portLabel(p))))
@@ -918,11 +1437,11 @@ function renderRank() {
     },
       h('td', {}, h('span', { class: 'svcname' },
         h('i', { class: 'swatch', style: `background:${colorOf(x.key)}` }),
-        x.name)),
-      h('td', {}, h('span', { class: 'kind-badge', 'data-kind': x.kind }, KIND[x.kind] || x.kind)),
+        svcName(x.name))),
+      h('td', {}, h('span', { class: 'kind-badge', 'data-kind': x.kind }, kindLabel(x.kind))),
       h('td', { class: 'num' }, fmtBytes(x.rx)),
       h('td', { class: 'num' }, fmtBytes(x.tx)),
-      h('td', { class: 'num total-val' }, fmtBytes(t)),
+      h('td', { class: 'num total-val' }, fmtBytes(tBytes)),
       h('td', {}, h('div', { class: 'sharebar' },
         h('div', { class: 'track' }, h('div', { class: 'fill', style: `width:${(share * 100).toFixed(1)}%;background:${colorOf(x.key)}` })),
         h('span', {}, pct(share)))),
@@ -944,13 +1463,13 @@ function renderIfaces() {
   body.replaceChildren();
   const list = (state.summary?.ifaces || []).filter((x) => x.ext || x.rx + x.tx > 0);
   if (!list.length) {
-    body.append(h('tr', {}, h('td', { colspan: 4, class: 'muted', style: 'text-align:center;padding:24px' }, '暂无网卡数据')));
+    body.append(h('tr', {}, h('td', { colspan: 4, class: 'muted', style: 'text-align:center;padding:24px' }, t('ifaceEmpty'))));
     return;
   }
   for (const i of list) {
     body.append(h('tr', {},
       h('td', {}, h('span', { class: 'iface-name' }, i.name)),
-      h('td', {}, h('span', { class: 'iface-badge ' + (i.ext ? 'ext' : 'int') }, i.ext ? '外网 · 计入' : '内部')),
+      h('td', {}, h('span', { class: 'iface-badge ' + (i.ext ? 'ext' : 'int') }, i.ext ? t('ifaceExt') : t('ifaceInt'))),
       h('td', { class: 'num' }, fmtBytes(i.rx)),
       h('td', { class: 'num' }, fmtBytes(i.tx)),
     ));
@@ -996,8 +1515,8 @@ function renderRates() {
     const txRate = nic[1] / dt;
     setMetricRate($('kRateRx'), rxRate);
     setMetricRate($('kRateTx'), txRate);
-    $('kRateWin').textContent = `${Math.round(dt)}s 均值`;
-    $('kRateSub').textContent = `合计 ${fmtRate(rxRate + txRate)} · 实时刷新`;
+    $('kRateWin').textContent = t('rateWin', Math.round(dt));
+    $('kRateSub').textContent = t('rateSub', fmtRate(rxRate + txRate));
     $('liveBadgeRx').textContent = `↓ ${fmtRate(rxRate)}`;
     $('liveBadgeTx').textContent = `↑ ${fmtRate(txRate)}`;
   }
@@ -1008,7 +1527,7 @@ function renderLive() {
   const pts = state.live?.points || [];
   el.replaceChildren();
   if (pts.length < 2) {
-    el.append(h('div', { class: 'chart-empty' }, '等待实时数据点…'));
+    el.append(h('div', { class: 'chart-empty' }, t('liveEmpty')));
     return;
   }
 
@@ -1031,7 +1550,7 @@ function renderLive() {
   const y0 = m.t + topV * k;
   const X = (t) => m.l + ((t - t0) / Math.max(1, t1 - t0)) * pw;
 
-  const svg = s('svg', { width: W, height: H, role: 'img', 'aria-label': '网卡实时速率曲线' });
+  const svg = s('svg', { width: W, height: H, role: 'img', 'aria-label': t('liveAria') });
 
   const defs = s('defs');
   const mkGrad = (id, color, up) => {
@@ -1127,8 +1646,8 @@ function renderLive() {
     const d = new Date(best.t);
     showTip(e, [
       { t: `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}` },
-      { line: 'var(--rx)', name: '入站 ↓', v: fmtRate(rate(best, 0)) },
-      { line: 'var(--tx)', name: '出站 ↑', v: fmtRate(rate(best, 1)) },
+      { line: 'var(--rx)', name: t('liveTipIn'), v: fmtRate(rate(best, 0)) },
+      { line: 'var(--tx)', name: t('liveTipOut'), v: fmtRate(rate(best, 1)) },
     ]);
   });
   hit.addEventListener('pointerleave', () => {
@@ -1140,7 +1659,7 @@ function renderLive() {
   svg.append(hit);
   el.append(svg);
 
-  $('liveSub').textContent = `最近 ${Math.round((t1 - t0) / 60000) || 1} 分钟 · 峰值 ↓ ${fmtRate(maxUp)} / ↑ ${fmtRate(maxDn)}`;
+  $('liveSub').textContent = t('liveSub', Math.round((t1 - t0) / 60000) || 1, fmtRate(maxUp), fmtRate(maxDn));
 }
 
 // ---------- tooltip ----------
@@ -1152,8 +1671,8 @@ function showTip(e, rows) {
     if (r.hdr) {
       tip.append(h('div', { class: 'row hdr' },
         h('span'), h('span'),
-        h('span', { style: 'text-align:right;color:var(--rx)' }, '入站'),
-        h('span', { style: 'text-align:right;color:var(--tx)' }, '出站')));
+        h('span', { style: 'text-align:right;color:var(--rx)' }, t('tipIn')),
+        h('span', { style: 'text-align:right;color:var(--tx)' }, t('tipOut'))));
       continue;
     }
     if (r.sep) { tip.append(h('div', { class: 'sep' })); continue; }
@@ -1179,17 +1698,95 @@ function hideTip() { $('tip').hidden = true; }
 async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text);
-    showToast(`已复制 ${text}`);
+    showToast(t('copied', text));
   } catch {
-    showToast('复制失败，请手动选中复制');
+    showToast(t('copyFail'));
+  }
+}
+
+function renderDetailView(key) {
+  const sm = state.summary;
+  if (!sm) return;
+  const x = sm.services.find((q) => q.key === key) || { key, name: key, kind: '', rx: 0, tx: 0 };
+  const displayName = svcName(x.name);
+  const svcColor = colorOf(key);
+  $('drawerAura').style.setProperty('--aura', svcColor);
+  $('dTitle').textContent = displayName;
+  const kindEl = $('dKind');
+  kindEl.textContent = kindLabel(x.kind);
+  kindEl.setAttribute('data-kind', x.kind || '');
+  $('dSwatch').style.background = svcColor;
+
+  const total = sm.attributed.rx + sm.attributed.tx;
+  const svcTotal = x.rx + x.tx;
+  $('dStats').replaceChildren(
+    h('div', { class: 'dstat-tile rx' }, h('div', { class: 'label' }, t('drawerStatRx')), h('div', { class: 'value' }, fmtBytes(x.rx))),
+    h('div', { class: 'dstat-tile tx' }, h('div', { class: 'label' }, t('drawerStatTx')), h('div', { class: 'value' }, fmtBytes(x.tx))),
+    h('div', { class: 'dstat-tile' },
+      h('div', { class: 'label' }, t('drawerStatTotal', total ? pct(svcTotal / total) : '–')),
+      h('div', { class: 'value' }, fmtBytes(svcTotal))),
+  );
+
+  const ser = state.series?.services.find((q) => q.key === key);
+  $('dTrendMeta').textContent = state.series ? t('drawerTrendMeta', fmtStep(state.series.step)) : '';
+  if (ser) {
+    const colorKey = state.topKeys.includes(key) ? key : OTHER;
+    drawMirror($('dChart'), {
+      ts: state.series.ts,
+      step: state.series.step,
+      layers: [{ key: colorKey, name: displayName, rx: ser.rx, tx: ser.tx }],
+      nic: null,
+    });
+  } else {
+    $('dChart').replaceChildren(h('div', { class: 'chart-empty' }, t('drawerNoTrend')));
+  }
+}
+
+function renderDetailTables(d) {
+  const maxPort = Math.max(...d.ports.map((p) => p.rx + p.tx), 1);
+  $('dPortCount').textContent = t('drawerCount', d.ports.length);
+  $('dPorts').replaceChildren(...d.ports.map((p) => {
+    const heat = ((p.rx + p.tx) / maxPort * 100).toFixed(1);
+    return h('tr', { class: 'heat-row', style: `--heat:${heat}%` },
+      h('td', {}, h('span', { class: 'dir-mini ' + (p.dir === 'in' ? 'in' : 'out') }, p.dir === 'in' ? t('drawerDirIn') : t('drawerDirOut'))),
+      h('td', {}, h('span', { class: 'port-chip' }, portLabel(p).replace(/^→ /, ''))),
+      h('td', { class: 'num' }, fmtBytes(p.rx)),
+      h('td', { class: 'num' }, fmtBytes(p.tx)),
+    );
+  }));
+  if (!d.ports.length) {
+    $('dPorts').append(h('tr', {}, h('td', { colspan: 4, class: 'muted' }, t('drawerNoPorts'))));
+  }
+
+  const maxRemote = Math.max(...d.remotes.map((r) => r.rx + r.tx), 1);
+  $('dRemoteCount').textContent = t('drawerCount', d.remotes.length);
+  $('dRemotes').replaceChildren(...d.remotes.map((r) => {
+    const sum = r.rx + r.tx;
+    const heat = (sum / maxRemote * 100).toFixed(1);
+    const label = remoteLabel(r.ip);
+    const canCopy = r.ip && !r.ip.startsWith('(');
+    const copyBtn = canCopy ? h('button', {
+      type: 'button',
+      class: 'copy-btn',
+      title: t('drawerCopyIpTitle'),
+      'aria-label': t('drawerCopyIpAria', r.ip),
+      onclick: (ev) => { ev.stopPropagation(); copyText(r.ip); },
+    }, copyIconSVG()) : null;
+    return h('tr', { class: 'heat-row', style: `--heat:${heat}%` },
+      h('td', {}, h('span', { class: 'ip-cell' }, label, copyBtn)),
+      h('td', { class: 'num' }, fmtBytes(r.rx)),
+      h('td', { class: 'num' }, fmtBytes(r.tx)),
+      h('td', { class: 'num total-val' }, fmtBytes(sum)),
+    );
+  }));
+  if (!d.remotes.length) {
+    $('dRemotes').append(h('tr', {}, h('td', { colspan: 4, class: 'muted' }, t('drawerNoRemotes'))));
   }
 }
 
 async function openDetail(key, fresh = true) {
   clearTimeout(state.drawerCloseTimer);
   state.selected = key;
-  const sm = state.summary;
-  const x = sm.services.find((q) => q.key === key) || { key, name: key, kind: '', rx: 0, tx: 0 };
   for (const tr of document.querySelectorAll('#rankBody tr')) {
     tr.classList.toggle('sel', tr.dataset.key === key);
   }
@@ -1211,87 +1808,21 @@ async function openDetail(key, fresh = true) {
     $('appShell').classList.add('drawer-open');
   }
 
-  const svcColor = colorOf(key);
-  $('drawerAura').style.setProperty('--aura', svcColor);
-  $('dTitle').textContent = x.name;
-  const kindEl = $('dKind');
-  kindEl.textContent = KIND[x.kind] || x.kind || '服务';
-  kindEl.setAttribute('data-kind', x.kind || '');
-  $('dSwatch').style.background = svcColor;
-
-  const total = sm.attributed.rx + sm.attributed.tx;
-  const svcTotal = x.rx + x.tx;
-  $('dStats').replaceChildren(
-    h('div', { class: 'dstat-tile rx' }, h('div', { class: 'label' }, '入站 · 下载'), h('div', { class: 'value' }, fmtBytes(x.rx))),
-    h('div', { class: 'dstat-tile tx' }, h('div', { class: 'label' }, '出站 · 上传'), h('div', { class: 'value' }, fmtBytes(x.tx))),
-    h('div', { class: 'dstat-tile' },
-      h('div', { class: 'label' }, `合计 (${total ? pct(svcTotal / total) : '–'})`),
-      h('div', { class: 'value' }, fmtBytes(svcTotal))),
-  );
-
-  const ser = state.series?.services.find((q) => q.key === key);
-  $('dTrendMeta').textContent = state.series ? `每柱 ${fmtStep(state.series.step)}` : '';
-  if (ser) {
-    const colorKey = state.topKeys.includes(key) ? key : OTHER;
-    drawMirror($('dChart'), {
-      ts: state.series.ts,
-      step: state.series.step,
-      layers: [{ key: colorKey, name: x.name, rx: ser.rx, tx: ser.tx }],
-      nic: null,
-    });
-  } else {
-    $('dChart').replaceChildren(h('div', { class: 'chart-empty' }, '暂无时间曲线'));
-  }
+  renderDetailView(key);
 
   if (fresh) {
+    state.detailCache = null;
     $('dPortCount').textContent = '';
     $('dRemoteCount').textContent = '';
-    $('dPorts').replaceChildren(h('tr', {}, h('td', { colspan: 4, class: 'muted' }, '加载中…')));
-    $('dRemotes').replaceChildren(h('tr', {}, h('td', { colspan: 4, class: 'muted' }, '加载中…')));
+    $('dPorts').replaceChildren(h('tr', {}, h('td', { colspan: 4, class: 'muted' }, t('drawerLoading'))));
+    $('dRemotes').replaceChildren(h('tr', {}, h('td', { colspan: 4, class: 'muted' }, t('drawerLoading'))));
   }
 
   try {
     const d = await getJSON(`api/service?key=${encodeURIComponent(key)}&from=${state.from}&to=${state.to}`);
     if (state.selected !== key) return;
-
-    const maxPort = Math.max(...d.ports.map((p) => p.rx + p.tx), 1);
-    $('dPortCount').textContent = `${d.ports.length} 项`;
-    $('dPorts').replaceChildren(...d.ports.map((p) => {
-      const heat = ((p.rx + p.tx) / maxPort * 100).toFixed(1);
-      return h('tr', { class: 'heat-row', style: `--heat:${heat}%` },
-        h('td', {}, h('span', { class: 'dir-mini ' + (p.dir === 'in' ? 'in' : 'out') }, p.dir === 'in' ? '入站' : '出站')),
-        h('td', {}, h('span', { class: 'port-chip' }, portLabel(p).replace(/^→ /, ''))),
-        h('td', { class: 'num' }, fmtBytes(p.rx)),
-        h('td', { class: 'num' }, fmtBytes(p.tx)),
-      );
-    }));
-    if (!d.ports.length) {
-      $('dPorts').append(h('tr', {}, h('td', { colspan: 4, class: 'muted' }, '暂无端口明细')));
-    }
-
-    const maxRemote = Math.max(...d.remotes.map((r) => r.rx + r.tx), 1);
-    $('dRemoteCount').textContent = `${d.remotes.length} 项`;
-    $('dRemotes').replaceChildren(...d.remotes.map((r) => {
-      const sum = r.rx + r.tx;
-      const heat = (sum / maxRemote * 100).toFixed(1);
-      const canCopy = r.ip && !r.ip.startsWith('(');
-      const copyBtn = canCopy ? h('button', {
-        type: 'button',
-        class: 'copy-btn',
-        title: '复制 IP',
-        'aria-label': `复制 ${r.ip}`,
-        onclick: (ev) => { ev.stopPropagation(); copyText(r.ip); },
-      }, copyIconSVG()) : null;
-      return h('tr', { class: 'heat-row', style: `--heat:${heat}%` },
-        h('td', {}, h('span', { class: 'ip-cell' }, r.ip, copyBtn)),
-        h('td', { class: 'num' }, fmtBytes(r.rx)),
-        h('td', { class: 'num' }, fmtBytes(r.tx)),
-        h('td', { class: 'num total-val' }, fmtBytes(sum)),
-      );
-    }));
-    if (!d.remotes.length) {
-      $('dRemotes').append(h('tr', {}, h('td', { colspan: 4, class: 'muted' }, '暂无对端 IP 明细')));
-    }
+    state.detailCache = { key, data: d };
+    renderDetailTables(d);
   } catch (e) {
     if (!(e instanceof AuthError)) console.error(e);
   }
@@ -1299,6 +1830,7 @@ async function openDetail(key, fresh = true) {
 
 function closeDetail() {
   state.selected = null;
+  state.detailCache = null;
   for (const tr of document.querySelectorAll('#rankBody tr')) tr.classList.remove('sel');
   const backdrop = $('drawerBackdrop');
   const drawer = $('drawer');
@@ -1315,21 +1847,29 @@ function closeDetail() {
 }
 
 // ---------- login & auth flow ----------
-function setLoginErr(msg) {
+function renderLoginErr(shake = true) {
   const box = $('lErr');
-  if (!msg) {
+  if (!state.loginErr) {
     box.hidden = true;
     box.textContent = '';
     return;
   }
-  box.textContent = msg;
+  const { key, args = [] } = state.loginErr;
+  box.textContent = t(key, ...args);
   box.hidden = false;
-  const card = document.querySelector('.login-card');
-  if (card) {
-    card.classList.remove('shake');
-    void card.offsetWidth;
-    card.classList.add('shake');
+  if (shake) {
+    const card = document.querySelector('.login-card');
+    if (card) {
+      card.classList.remove('shake');
+      void card.offsetWidth;
+      card.classList.add('shake');
+    }
   }
+}
+
+function setLoginErr(key, ...args) {
+  state.loginErr = key ? { key, args } : null;
+  renderLoginErr(Boolean(key));
 }
 
 function showLogin() {
@@ -1338,7 +1878,7 @@ function showLogin() {
   clearTimeout(state.liveTimer);
   closeDetail();
   hideTip();
-  setLoginErr('');
+  setLoginErr(null);
   setView('login');
   requestAnimationFrame(() => {
     const target = $('lUser').value ? $('lPass') : $('lUser');
@@ -1352,7 +1892,7 @@ $('togglePass').addEventListener('click', () => {
   const showing = input.type === 'text';
   input.type = showing ? 'password' : 'text';
   btn.classList.toggle('shown', !showing);
-  btn.setAttribute('aria-label', showing ? '显示密码' : '隐藏密码');
+  updatePassToggleAria();
   input.focus();
 });
 
@@ -1361,16 +1901,16 @@ $('loginForm').addEventListener('submit', async (e) => {
   const user = $('lUser').value.trim();
   const password = $('lPass').value;
   if (!user || !password) {
-    setLoginErr('请输入用户名和密码');
+    setLoginErr('login.errEmpty');
     return;
   }
 
   const btn = $('loginSubmit');
-  const lbl = btn.querySelector('.btn-label');
   btn.disabled = true;
   btn.classList.add('busy');
-  lbl.textContent = '正在验证身份…';
-  setLoginErr('');
+  state.loginPhase = 'verifying';
+  updateLoginButtonLabel();
+  setLoginErr(null);
 
   try {
     const r = await fetch('api/login', {
@@ -1379,11 +1919,13 @@ $('loginForm').addEventListener('submit', async (e) => {
       body: JSON.stringify({ user, password }),
     });
     if (r.ok) {
-      lbl.textContent = '正在载入观测数据…';
+      state.loginPhase = 'loading';
+      updateLoginButtonLabel();
       $('lPass').value = '';
       if ($('lPass').type === 'text') {
         $('lPass').type = 'password';
         $('togglePass').classList.remove('shown');
+        updatePassToggleAria();
       }
       state.loggedOut = false;
       state.billing = null;
@@ -1405,20 +1947,20 @@ $('loginForm').addEventListener('submit', async (e) => {
 
     if (r.status === 429) {
       const ra = parseInt(r.headers.get('Retry-After') || '', 10);
-      const waitHint = ra > 60 ? `约 ${Math.ceil(ra / 60)} 分钟` : ra > 0 ? `${ra} 秒` : '几分钟';
-      setLoginErr(`登录失败次数过多，请 ${waitHint} 后再试`);
+      setLoginErr('loginErrLocked', ra);
     } else if (r.status === 401) {
-      setLoginErr('用户名或密码错误，请重新输入');
+      setLoginErr('login.errCreds');
       $('lPass').select();
     } else {
-      setLoginErr(`登录失败（HTTP ${r.status}）`);
+      setLoginErr('loginErrHttp', r.status);
     }
   } catch (err) {
-    setLoginErr('网络连接异常：' + err.message);
+    setLoginErr('loginErrNet', err.message);
   } finally {
     btn.disabled = false;
     btn.classList.remove('busy');
-    lbl.textContent = '进入观测面板';
+    state.loginPhase = 'idle';
+    updateLoginButtonLabel();
   }
 });
 
@@ -1458,6 +2000,20 @@ $('themeBtn').addEventListener('click', toggleTheme);
 $('loginThemeBtn').addEventListener('click', toggleTheme);
 $('dClose').addEventListener('click', closeDetail);
 $('drawerBackdrop').addEventListener('click', closeDetail);
+
+for (const tabs of document.querySelectorAll('.lang-tabs')) {
+  const buttons = [...tabs.querySelectorAll('.lang-tab')];
+  buttons.forEach((btn, idx) => {
+    btn.addEventListener('click', () => setLang(btn.dataset.lang, true));
+    btn.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      e.preventDefault();
+      const next = buttons[(idx + (e.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length];
+      setLang(next.dataset.lang, true);
+      next.focus();
+    });
+  });
+}
 
 $('svcSearch').addEventListener('input', (e) => {
   state.search = e.target.value;
@@ -1502,13 +2058,16 @@ window.addEventListener('resize', () => {
     if (state.loggedOut || !state.series) return;
     renderMainChart();
     renderLive();
-    if (state.selected) openDetail(state.selected, false);
+    if (state.selected) renderDetailView(state.selected);
   }, 140);
 });
 
 window.addEventListener('pageshow', (e) => {
   if (e.persisted) location.reload();
 });
+
+// Apply initial language immediately before first paint to prevent language flash.
+applyStaticI18n();
 
 // ---------- bootstrap ----------
 (async function init() {
