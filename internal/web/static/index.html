@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>netwho · VPS 流量观测面板</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%2309090b%22/%3E%3Crect x=%226.5%22 y=%2214%22 width=%224%22 height=%2211%22 rx=%222%22 fill=%22%2338bdf8%22/%3E%3Crect x=%2214%22 y=%227%22 width=%224%22 height=%2218%22 rx=%222%22 fill=%22%23f4f4f5%22/%3E%3Crect x=%2221.5%22 y=%2211%22 width=%224%22 height=%2214%22 rx=%222%22 fill=%22%23a78bfa%22/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%23242321%22/%3E%3Crect x=%226.5%22 y=%2214%22 width=%224%22 height=%2211%22 rx=%222%22 fill=%22%2384a4b8%22/%3E%3Crect x=%2214%22 y=%227%22 width=%224%22 height=%2218%22 rx=%222%22 fill=%22%23f9f5eb%22/%3E%3Crect x=%2221.5%22 y=%2211%22 width=%224%22 height=%2214%22 rx=%222%22 fill=%22%23b295a8%22/%3E%3C/svg%3E">
 <script>
 (function(){
   var t = null;
@@ -13,6 +13,21 @@
     t = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
   }
   document.documentElement.setAttribute('data-theme', t);
+
+  var l = null;
+  try { l = localStorage.getItem('netwho.lang'); } catch (e) {}
+  if (l !== 'en' && l !== 'zh') {
+    var langs = (navigator.languages && navigator.languages.length) ? navigator.languages : [navigator.language || navigator.userLanguage || ''];
+    l = 'en';
+    for (var i = 0; i < langs.length; i++) {
+      var code = String(langs[i] || '').toLowerCase();
+      if (code === 'zh' || code.indexOf('zh-') === 0 || code.indexOf('zh_') === 0) { l = 'zh'; break; }
+      if (code === 'en' || code.indexOf('en-') === 0 || code.indexOf('en_') === 0) { l = 'en'; break; }
+    }
+  }
+  document.documentElement.setAttribute('data-lang', l);
+  document.documentElement.lang = l === 'zh' ? 'zh-CN' : 'en';
+  if (l === 'en') document.title = 'netwho · VPS Traffic Panel';
 })();
 </script>
 <style>
@@ -44,11 +59,11 @@
           <div class="brand-title">
             <h1>netwho</h1>
             <span class="brand-sep" aria-hidden="true">/</span>
-            <span class="host" id="host">正在连接节点…</span>
+            <span class="host" id="host" data-i18n="host.connecting">正在连接节点…</span>
           </div>
           <div class="host-line">
             <span class="pulse-dot" id="hostDot" aria-hidden="true"></span>
-            <span id="hostSub" class="host-sub">VPS 服务级流量观测</span>
+            <span id="hostSub" class="host-sub" data-i18n="host.subDefault">VPS 服务级流量观测</span>
           </div>
         </div>
       </div>
@@ -57,13 +72,17 @@
         <div id="status" class="status-cluster"></div>
         <div class="action-divider" aria-hidden="true"></div>
         <div class="action-group">
-          <button id="refreshBtn" class="icon-btn" type="button" title="立即刷新 (R)" aria-label="刷新数据">
+          <div class="lang-tabs" role="tablist" aria-label="切换语言" data-i18n-aria="lang.aria">
+            <button type="button" class="lang-tab" role="tab" data-lang="en" aria-selected="false">EN</button>
+            <button type="button" class="lang-tab" role="tab" data-lang="zh" aria-selected="false">中文</button>
+          </div>
+          <button id="refreshBtn" class="icon-btn" type="button" title="立即刷新 (R)" aria-label="刷新数据" data-i18n-title="action.refreshTitle" data-i18n-aria="action.refreshAria">
             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
               <path d="M16.25 10a6.25 6.25 0 1 1-1.6-4.18"/>
               <path d="M16.25 3.75v3.5h-3.5"/>
             </svg>
           </button>
-          <button id="themeBtn" class="icon-btn theme-toggle" type="button" title="切换浅色 / 深色主题" aria-label="切换主题">
+          <button id="themeBtn" class="icon-btn theme-toggle" type="button" title="切换浅色 / 深色主题" aria-label="切换主题" data-i18n-title="action.themeTitle" data-i18n-aria="action.themeAria">
             <svg class="ic-sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="10" cy="10" r="3.4"/>
               <path d="M10 2.6v1.6M10 15.8v1.6M4.8 4.8l1.1 1.1M14.1 14.1l1.1 1.1M2.6 10h1.6M15.8 10h1.6M4.8 15.2l1.1-1.1M14.1 5.9l1.1-1.1"/>
@@ -77,7 +96,7 @@
               <path d="M8 16.5H4.75A1.75 1.75 0 0 1 3 14.75v-9.5A1.75 1.75 0 0 1 4.75 3.5H8"/>
               <path d="M13 13.5 16.5 10 13 6.5M16.5 10H8"/>
             </svg>
-            <span>退出</span>
+            <span data-i18n="action.logout">退出</span>
           </button>
         </div>
       </div>
@@ -86,23 +105,23 @@
 
   <div class="viz-root">
     <!-- Unified time range control bar -->
-    <nav class="control-bar" aria-label="时间范围">
+    <nav class="control-bar" aria-label="时间范围" data-i18n-aria="range.aria">
       <div class="control-left">
         <div class="seg" id="ranges" role="radiogroup">
           <span class="seg-thumb" id="segThumb" aria-hidden="true"></span>
-          <button type="button" data-r="1h">1 小时</button>
-          <button type="button" data-r="6h">6 小时</button>
-          <button type="button" data-r="24h">24 小时</button>
-          <button type="button" data-r="7d">7 天</button>
-          <button type="button" data-r="30d">30 天</button>
-          <button type="button" data-r="month">计费周期</button>
-          <button type="button" data-r="custom">自定义</button>
+          <button type="button" data-r="1h" data-i18n="range.1h">1 小时</button>
+          <button type="button" data-r="6h" data-i18n="range.6h">6 小时</button>
+          <button type="button" data-r="24h" data-i18n="range.24h">24 小时</button>
+          <button type="button" data-r="7d" data-i18n="range.7d">7 天</button>
+          <button type="button" data-r="30d" data-i18n="range.30d">30 天</button>
+          <button type="button" data-r="month" data-i18n="range.month">计费周期</button>
+          <button type="button" data-r="custom" data-i18n="range.custom">自定义</button>
         </div>
         <div id="custom" class="custom" hidden>
-          <input type="datetime-local" id="cfrom" aria-label="开始时间">
-          <span class="custom-sep">至</span>
-          <input type="datetime-local" id="cto" aria-label="结束时间">
-          <button type="button" id="capply" class="btn-primary sm">应用</button>
+          <input type="datetime-local" id="cfrom" aria-label="开始时间" data-i18n-aria="range.fromAria">
+          <span class="custom-sep" data-i18n="range.to">至</span>
+          <input type="datetime-local" id="cto" aria-label="结束时间" data-i18n-aria="range.toAria">
+          <button type="button" id="capply" class="btn-primary sm" data-i18n="range.apply">应用</button>
         </div>
       </div>
       <div class="range-meta">
@@ -116,11 +135,11 @@
 
     <main id="main">
       <!-- KPI Bento Section -->
-      <section class="kpi-grid" aria-label="关键指标">
+      <section class="kpi-grid" aria-label="关键指标" data-i18n-aria="kpi.aria">
         <div class="kpi-primary">
           <div class="card spotlight kpi-hero reveal" style="--i:0">
             <div class="kpi-top">
-              <span class="kpi-label">总流量（网卡）</span>
+              <span class="kpi-label" data-i18n="kpi.total">总流量（网卡）</span>
               <span class="pill-metric" id="kAttrPill">–</span>
             </div>
             <div class="hero-value" id="kTotal">–</div>
@@ -133,7 +152,7 @@
 
           <div class="card spotlight kpi-card kpi-rx reveal" style="--i:1">
             <div class="kpi-top">
-              <span class="kpi-label"><i class="dir-icon rx" aria-hidden="true">↓</i>入站 · 下载</span>
+              <span class="kpi-label"><i class="dir-icon rx" aria-hidden="true">↓</i><span data-i18n="kpi.rx">入站 · 下载</span></span>
               <span class="kpi-share" id="kRxShare"></span>
             </div>
             <div class="kpi-value" id="kRx">–</div>
@@ -142,7 +161,7 @@
 
           <div class="card spotlight kpi-card kpi-tx reveal" style="--i:2">
             <div class="kpi-top">
-              <span class="kpi-label"><i class="dir-icon tx" aria-hidden="true">↑</i>出站 · 上传</span>
+              <span class="kpi-label"><i class="dir-icon tx" aria-hidden="true">↑</i><span data-i18n="kpi.tx">出站 · 上传</span></span>
               <span class="kpi-share" id="kTxShare"></span>
             </div>
             <div class="kpi-value" id="kTx">–</div>
@@ -151,7 +170,7 @@
 
           <div class="card spotlight kpi-card kpi-live reveal" style="--i:3">
             <div class="kpi-top">
-              <span class="kpi-label"><i class="live-dot" aria-hidden="true"></i>当前速率</span>
+              <span class="kpi-label"><i class="live-dot" aria-hidden="true"></i><span data-i18n="kpi.rate">当前速率</span></span>
               <span class="kpi-share" id="kRateWin"></span>
             </div>
             <div class="rate-pair">
@@ -164,7 +183,7 @@
                 <span id="kRateTx">–</span>
               </div>
             </div>
-            <div class="kpi-foot" id="kRateSub">等待实时采样…</div>
+            <div class="kpi-foot" id="kRateSub" data-i18n="kpi.rateWaiting">等待实时采样…</div>
           </div>
         </div>
 
@@ -172,7 +191,7 @@
           <div class="card spotlight billing-card reveal" id="billingTile" style="--i:4">
             <div class="kpi-top">
               <div class="kpi-title-wrap">
-                <span class="kpi-label">本计费周期</span>
+                <span class="kpi-label" data-i18n="kpi.billing">本计费周期</span>
                 <span class="badge-soft" id="kBillMode" hidden></span>
               </div>
               <span class="bill-proj" id="kBillProj"></span>
@@ -188,7 +207,7 @@
           <div class="card spotlight unattr-card reveal" style="--i:5">
             <div class="kpi-top">
               <div class="kpi-title-wrap">
-                <span class="kpi-label">未归属对账</span>
+                <span class="kpi-label" data-i18n="kpi.unattr">未归属对账</span>
                 <span class="badge-soft" id="kUnattrBadge" hidden></span>
               </div>
               <span class="unattr-pct" id="kUnattrPct"></span>
@@ -206,8 +225,8 @@
       <section class="card comp-card reveal" style="--i:6">
         <div class="card-head">
           <div>
-            <h2>流量构成</h2>
-            <p class="sub">所选范围内各服务的入站与出站合计占比，点击服务可查看明细</p>
+            <h2 data-i18n="comp.title">流量构成</h2>
+            <p class="sub" data-i18n="comp.sub">所选范围内各服务的入站与出站合计占比，点击服务可查看明细</p>
           </div>
           <span class="head-stat" id="compTotal"></span>
         </div>
@@ -219,10 +238,10 @@
       <section class="card chart-card reveal" style="--i:7">
         <div class="card-head">
           <div>
-            <h2>各服务流量随时间变化</h2>
-            <p class="sub" id="chartSub">轴线以上为入站，以下为出站；折线为网卡实测总量</p>
+            <h2 data-i18n="chart.title">各服务流量随时间变化</h2>
+            <p class="sub" id="chartSub" data-i18n="chart.subDefault">轴线以上为入站，以下为出站；折线为网卡实测总量</p>
           </div>
-          <span class="hint-pill" id="chartHint">悬停或点击图例聚焦服务</span>
+          <span class="hint-pill" id="chartHint" data-i18n="chart.hintDefault">悬停或点击图例聚焦服务</span>
         </div>
         <div id="legend" class="legend interactive"></div>
         <div id="chart" class="chart"></div>
@@ -233,10 +252,10 @@
         <div class="card-head rank-head">
           <div>
             <div class="title-row">
-              <h2>服务排行</h2>
+              <h2 data-i18n="rank.title">服务排行</h2>
               <span class="count-pill" id="svcCount">0</span>
             </div>
-            <p class="sub">点击任意一行展开端口分布与 Top 对端 IP 明细</p>
+            <p class="sub" data-i18n="rank.sub">点击任意一行展开端口分布与 Top 对端 IP 明细</p>
           </div>
           <div class="rank-tools">
             <div class="kind-filters" id="kindFilters"></div>
@@ -245,7 +264,7 @@
                 <circle cx="7.2" cy="7.2" r="4.8"/>
                 <path d="m11 11 3 3"/>
               </svg>
-              <input type="search" id="svcSearch" placeholder="搜索服务或端口…" aria-label="搜索服务或端口">
+              <input type="search" id="svcSearch" placeholder="搜索服务或端口…" aria-label="搜索服务或端口" data-i18n-placeholder="rank.searchPlaceholder" data-i18n-aria="rank.searchAria">
               <kbd class="kbd-hint" aria-hidden="true">/</kbd>
             </div>
           </div>
@@ -254,14 +273,14 @@
           <table class="rank">
             <thead>
               <tr>
-                <th class="sortable" data-sort="name">服务<i class="sort-ic"></i></th>
-                <th>类型</th>
-                <th class="num sortable" data-sort="rx">入站<i class="sort-ic"></i></th>
-                <th class="num sortable" data-sort="tx">出站<i class="sort-ic"></i></th>
-                <th class="num sortable active desc" data-sort="total">合计<i class="sort-ic"></i></th>
-                <th class="share-col">占比</th>
-                <th class="num sortable" data-sort="rate">实时 ↓ / ↑<i class="sort-ic"></i></th>
-                <th>主要端口</th>
+                <th class="sortable" data-sort="name"><span data-i18n="col.service">服务</span><i class="sort-ic"></i></th>
+                <th data-i18n="col.type">类型</th>
+                <th class="num sortable" data-sort="rx"><span data-i18n="col.rx">入站</span><i class="sort-ic"></i></th>
+                <th class="num sortable" data-sort="tx"><span data-i18n="col.tx">出站</span><i class="sort-ic"></i></th>
+                <th class="num sortable active desc" data-sort="total"><span data-i18n="col.total">合计</span><i class="sort-ic"></i></th>
+                <th class="share-col" data-i18n="col.share">占比</th>
+                <th class="num sortable" data-sort="rate"><span data-i18n="col.rate">实时 ↓ / ↑</span><i class="sort-ic"></i></th>
+                <th data-i18n="col.ports">主要端口</th>
                 <th class="chev-col" aria-hidden="true"></th>
               </tr>
             </thead>
@@ -277,9 +296,9 @@
             <div>
               <div class="title-row">
                 <span class="live-dot" aria-hidden="true"></span>
-                <h2>实时速率（网卡）</h2>
+                <h2 data-i18n="live.title">实时速率（网卡）</h2>
               </div>
-              <p class="sub" id="liveSub">最近 10 分钟</p>
+              <p class="sub" id="liveSub" data-i18n="live.subDefault">最近 10 分钟</p>
             </div>
             <div class="live-badges">
               <span class="dir-pill rx" id="liveBadgeRx">↓ –</span>
@@ -292,18 +311,18 @@
         <div class="card iface-card">
           <div class="card-head">
             <div>
-              <h2>网络接口</h2>
-              <p class="sub">外网网卡计入总流量；docker0 / wg0 等内部网卡仅作参考</p>
+              <h2 data-i18n="iface.title">网络接口</h2>
+              <p class="sub" data-i18n="iface.sub">外网网卡计入总流量；docker0 / wg0 等内部网卡仅作参考</p>
             </div>
           </div>
           <div class="table-wrap">
             <table class="rank compact">
               <thead>
                 <tr>
-                  <th>网卡</th>
-                  <th>类别</th>
-                  <th class="num">入站</th>
-                  <th class="num">出站</th>
+                  <th data-i18n="iface.colName">网卡</th>
+                  <th data-i18n="iface.colRole">类别</th>
+                  <th class="num" data-i18n="col.rx">入站</th>
+                  <th class="num" data-i18n="col.tx">出站</th>
                 </tr>
               </thead>
               <tbody id="ifBody"></tbody>
@@ -318,10 +337,10 @@
             <circle cx="8" cy="8" r="6.2"/>
             <path d="M8 7.2v3.6M8 5h.01"/>
           </svg>
-          <span>服务流量来自内核 conntrack 逐连接字节计数（IP 层）；网卡总量来自 /proc/net/dev（含以太网帧头、ARP 等），两者差值即「未归属」（正常约 2–5%）。本机回环及主机↔容器内部流量不计入总量。</span>
+          <span data-i18n="foot.note">服务流量来自内核 conntrack 逐连接字节计数（IP 层）；网卡总量来自 /proc/net/dev（含以太网帧头、ARP 等），两者差值即「未归属」（正常约 2–5%）。本机回环及主机↔容器内部流量不计入总量。</span>
         </div>
         <div class="foot-right">
-          <span class="foot-keys"><kbd>R</kbd> 刷新 · <kbd>/</kbd> 搜索 · <kbd>Esc</kbd> 关闭</span>
+          <span class="foot-keys"><kbd>R</kbd> <span data-i18n="key.refresh">刷新</span> · <kbd>/</kbd> <span data-i18n="key.search">搜索</span> · <kbd>Esc</kbd> <span data-i18n="key.close">关闭</span></span>
           <span class="foot-ver" id="footVer"></span>
         </div>
       </footer>
@@ -331,7 +350,7 @@
 
 <!-- ==================== DETAIL DRAWER ==================== -->
 <div id="drawerBackdrop" class="drawer-backdrop" hidden></div>
-<aside id="drawer" class="drawer" hidden aria-label="服务明细">
+<aside id="drawer" class="drawer" hidden aria-label="服务明细" data-i18n-aria="drawer.aria">
   <div class="drawer-aura" id="drawerAura" aria-hidden="true"></div>
   <div class="drawer-head">
     <div class="drawer-title">
@@ -339,7 +358,7 @@
       <h2 id="dTitle"></h2>
       <span class="kind-badge" id="dKind"></span>
     </div>
-    <button class="icon-btn" id="dClose" type="button" aria-label="关闭" title="关闭 (Esc)">
+    <button class="icon-btn" id="dClose" type="button" aria-label="关闭" title="关闭 (Esc)" data-i18n-aria="drawer.closeAria" data-i18n-title="drawer.closeTitle">
       <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round">
         <path d="M5.5 5.5 14.5 14.5M14.5 5.5 5.5 14.5"/>
       </svg>
@@ -349,7 +368,7 @@
     <div class="dstats" id="dStats"></div>
     <div class="drawer-section">
       <div class="sec-head">
-        <h3>流量趋势</h3>
+        <h3 data-i18n="drawer.trend">流量趋势</h3>
         <span class="sec-count" id="dTrendMeta"></span>
       </div>
       <div class="chart-inset">
@@ -358,24 +377,24 @@
     </div>
     <div class="drawer-section">
       <div class="sec-head">
-        <h3>端口分布</h3>
+        <h3 data-i18n="drawer.ports">端口分布</h3>
         <span class="sec-count" id="dPortCount"></span>
       </div>
       <div class="table-wrap">
         <table class="rank compact">
-          <thead><tr><th>方向</th><th>端口</th><th class="num">入站</th><th class="num">出站</th></tr></thead>
+          <thead><tr><th data-i18n="drawer.colDir">方向</th><th data-i18n="drawer.colPort">端口</th><th class="num" data-i18n="col.rx">入站</th><th class="num" data-i18n="col.tx">出站</th></tr></thead>
           <tbody id="dPorts"></tbody>
         </table>
       </div>
     </div>
     <div class="drawer-section">
       <div class="sec-head">
-        <h3>对端 IP（Top）</h3>
+        <h3 data-i18n="drawer.remotes">对端 IP（Top）</h3>
         <span class="sec-count" id="dRemoteCount"></span>
       </div>
       <div class="table-wrap">
         <table class="rank compact">
-          <thead><tr><th>IP 地址</th><th class="num">入站</th><th class="num">出站</th><th class="num">合计</th></tr></thead>
+          <thead><tr><th data-i18n="drawer.colIP">IP 地址</th><th class="num" data-i18n="col.rx">入站</th><th class="num" data-i18n="col.tx">出站</th><th class="num" data-i18n="col.total">合计</th></tr></thead>
           <tbody id="dRemotes"></tbody>
         </table>
       </div>
@@ -413,15 +432,21 @@
     </svg>
   </div>
 
-  <button id="loginThemeBtn" class="icon-btn theme-toggle login-theme-btn" type="button" title="切换浅色 / 深色主题" aria-label="切换主题">
-    <svg class="ic-sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
-      <circle cx="10" cy="10" r="3.4"/>
-      <path d="M10 2.6v1.6M10 15.8v1.6M4.8 4.8l1.1 1.1M14.1 14.1l1.1 1.1M2.6 10h1.6M15.8 10h1.6M4.8 15.2l1.1-1.1M14.1 5.9l1.1-1.1"/>
-    </svg>
-    <svg class="ic-moon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M16.5 11.9A6.5 6.5 0 0 1 8.1 3.5a6.75 6.75 0 1 0 8.4 8.4Z"/>
-    </svg>
-  </button>
+  <div class="login-tools">
+    <div class="lang-tabs" role="tablist" aria-label="切换语言" data-i18n-aria="lang.aria">
+      <button type="button" class="lang-tab" role="tab" data-lang="en" aria-selected="false">EN</button>
+      <button type="button" class="lang-tab" role="tab" data-lang="zh" aria-selected="false">中文</button>
+    </div>
+    <button id="loginThemeBtn" class="icon-btn theme-toggle" type="button" title="切换浅色 / 深色主题" aria-label="切换主题" data-i18n-title="action.themeTitle" data-i18n-aria="action.themeAria">
+      <svg class="ic-sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="10" cy="10" r="3.4"/>
+        <path d="M10 2.6v1.6M10 15.8v1.6M4.8 4.8l1.1 1.1M14.1 14.1l1.1 1.1M2.6 10h1.6M15.8 10h1.6M4.8 15.2l1.1-1.1M14.1 5.9l1.1-1.1"/>
+      </svg>
+      <svg class="ic-moon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M16.5 11.9A6.5 6.5 0 0 1 8.1 3.5a6.75 6.75 0 1 0 8.4 8.4Z"/>
+      </svg>
+    </button>
+  </div>
 
   <div class="login-wrap">
     <div class="login-card spotlight">
@@ -438,12 +463,12 @@
           <span>NODE TELEMETRY GATEWAY</span>
         </div>
         <h1>netwho</h1>
-        <p class="login-sub">VPS 服务级实时流量观测面板</p>
+        <p class="login-sub" data-i18n="login.sub">VPS 服务级实时流量观测面板</p>
       </div>
 
       <form id="loginForm" class="login-form">
         <div class="field">
-          <label for="lUser">用户名</label>
+          <label for="lUser" data-i18n="login.userLabel">用户名</label>
           <div class="input-wrap">
             <svg class="input-ic" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="9" cy="6" r="2.9"/>
@@ -454,14 +479,14 @@
         </div>
 
         <div class="field">
-          <label for="lPass">密码</label>
+          <label for="lPass" data-i18n="login.passLabel">密码</label>
           <div class="input-wrap">
             <svg class="input-ic" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="3.5" y="8" width="11" height="7.2" rx="2"/>
               <path d="M6.2 8V5.8a2.8 2.8 0 0 1 5.6 0V8"/>
             </svg>
-            <input id="lPass" name="password" type="password" placeholder="输入访问密码" autocomplete="current-password" required>
-            <button type="button" id="togglePass" class="pass-toggle" aria-label="显示密码" title="显示 / 隐藏密码">
+            <input id="lPass" name="password" type="password" placeholder="输入访问密码" data-i18n-placeholder="login.passPlaceholder" autocomplete="current-password" required>
+            <button type="button" id="togglePass" class="pass-toggle" aria-label="显示密码" title="显示 / 隐藏密码" data-i18n-title="login.togglePassTitle">
               <svg class="ic-eye" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M1.8 9s2.7-4.5 7.2-4.5S16.2 9 16.2 9s-2.7 4.5-7.2 4.5S1.8 9 1.8 9Z"/>
                 <circle cx="9" cy="9" r="2"/>
@@ -477,7 +502,7 @@
         <div id="lErr" class="login-err" role="alert" hidden></div>
 
         <button id="loginSubmit" class="btn-primary login-btn" type="submit">
-          <span class="btn-label">进入观测面板</span>
+          <span class="btn-label" data-i18n="login.submit">进入观测面板</span>
           <span class="btn-spinner" aria-hidden="true"></span>
           <svg class="btn-arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3.5 8h9M9 4.5 12.5 8 9 11.5"/>
@@ -490,7 +515,7 @@
           <path d="M8 2.2 13 4.2v3.6c0 3.1-2.1 5.3-5 6.2-2.9-.9-5-3.1-5-6.2V4.2L8 2.2Z"/>
           <path d="m6.1 8.1 1.3 1.3 2.6-2.7"/>
         </svg>
-        <span>HttpOnly 会话加密 · 本地内核直采</span>
+        <span data-i18n="login.foot">HttpOnly 会话加密 · 本地内核直采</span>
       </div>
     </div>
   </div>
