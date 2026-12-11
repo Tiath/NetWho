@@ -37,15 +37,16 @@ type Agg struct {
 	seenRemotes map[string]map[string]struct{}
 	seenPorts   map[string]map[store.PortKey]struct{}
 
-	mu       sync.Mutex
-	chunk    *store.Chunk
-	lastSave time.Time
-	live     []LivePoint
-	services map[string]model.Service
+	mu          sync.Mutex
+	chunk       *store.Chunk
+	lastSave    time.Time
+	live        []LivePoint
+	services    map[string]model.Service
+	activeFlows map[string]int
 }
 
 func New(st *store.Store, lim Limits) *Agg {
-	return &Agg{st: st, lim: lim, services: map[string]model.Service{}}
+	return &Agg{st: st, lim: lim, services: map[string]model.Service{}, activeFlows: map[string]int{}}
 }
 
 // Run consumes batches until the channel closes, flushing to the store every 10s and on minute change.
@@ -120,6 +121,15 @@ func (a *Agg) Add(b model.Batch) {
 	if len(a.live) > livePoints {
 		a.live = a.live[len(a.live)-livePoints:]
 	}
+	if b.ActiveFlows != nil {
+		af := make(map[string]int, len(b.ActiveFlows))
+		for k, n := range b.ActiveFlows {
+			if n > 0 {
+				af[k] = n
+			}
+		}
+		a.activeFlows = af
+	}
 	a.mu.Unlock()
 }
 
@@ -193,8 +203,11 @@ func (a *Agg) flushLocked() {
 }
 
 type Live struct {
-	Points   []LivePoint              `json:"points"`
-	Services map[string]model.Service `json:"services"`
+	Points       []LivePoint              `json:"points"`
+	Services     map[string]model.Service `json:"services"`
+	ActiveFlows  map[string]int           `json:"active_flows"`
+	TrackedFlows int                      `json:"tracked_flows"`
+	ConntrackMax int                      `json:"conntrack_max"`
 }
 
 // Live returns the recent ticks, at most `since` ms back.
@@ -209,5 +222,14 @@ func (a *Agg) Live(sinceMs int64) Live {
 			svcs[k] = a.services[k]
 		}
 	}
-	return Live{Points: pts, Services: svcs}
+	af := make(map[string]int, len(a.activeFlows))
+	for k, n := range a.activeFlows {
+		af[k] = n
+		if _, ok := svcs[k]; !ok {
+			if svc, ok2 := a.services[k]; ok2 {
+				svcs[k] = svc
+			}
+		}
+	}
+	return Live{Points: pts, Services: svcs, ActiveFlows: af}
 }

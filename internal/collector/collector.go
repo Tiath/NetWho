@@ -15,6 +15,7 @@ import (
 type Collector interface {
 	Run(ctx context.Context, out chan<- model.Batch) error
 	Status() model.Status
+	SetRules(rules map[string]string)
 }
 
 // Options configure the real (Linux) collector.

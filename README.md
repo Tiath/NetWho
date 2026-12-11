@@ -21,10 +21,10 @@ A lightweight, single-binary per-service traffic telemetry panel for Linux VPS.
 ## Features
 
 - **Per-Service Attribution** — Automatically attributes traffic to **systemd units** (`nginx`, `xray`, …), **Docker containers** (resolved by container name, even across short-lived `--rm` IP reuse), **standalone processes**, **kernel sockets** (e.g. WireGuard), and **forwarded traffic** (NAT / VPN clients / iptables port relay).
-- **Deep Service Drill-Down** — Click any service to inspect its time-series trend, port distribution (local port for inbound, destination port for outbound), and Top remote IPs.
-- **NIC Total Reconciliation** — Cross-checks attributed per-service bytes against measured external NIC counters (`/proc/net/dev`), surfacing the exact *Unattributed* delta (L2 headers, ARP, untracked packets) so panel totals reconcile cleanly with your VPS provider's bill.
-- **Billing Cycle & Quota Tracking** — Track monthly allowance (`sum`, `out`, `in`, or `max`), configurable reset day (1–28), threshold alerts, and end-of-cycle usage projection.
-- **Zero-Dependency Modern Web UI** — Hand-crafted SVG charts with live throughput telemetry, **EN / 中文** tab switch (auto-detects browser language and persists choice in `localStorage`), Light & Dark themes (Champagne Slate × Morandi palette), and keyboard shortcuts (`R` refresh, `/` search, `Esc` close).
+- **Deep Service & Multi-Dimension Drill-Down** — Switch seamlessly across **Top Services**, **Global Remote IPs**, and **Global Ports** views; inspect per-service historical & 10-minute live throughput curves, live active connection counts, async reverse DNS (PTR) hostnames, and `/24` · `/48` subnet aggregation.
+- **NIC Total & Conntrack Reconciliation** — Cross-checks attributed per-service bytes against measured external NIC counters (`/proc/net/dev`), surfacing the exact *Unattributed* delta alongside live kernel `conntrack` table capacity watermarks (`tracked_flows / nf_conntrack_max`).
+- **Billing Cycle, Quota & Online Settings** — Track monthly allowance (`sum`, `out`, `in`, or `max` in `GB` or `GiB`), cycle time-elapsed cursor, remaining daily allowance, period-over-period KPI deltas, and edit quota / inbound port naming rules live in the Web UI without restarting.
+- **Zero-Dependency Modern Web UI** — Hand-crafted SVG charts with drag-to-brush zoom & bar click drill-down, live per-service rate tooltips, `GB/GiB` & `Mbps/MB/s` unit toggles, **EN / 中文** tab switch, Light & Dark themes (Champagne Slate × Morandi palette), and keyboard navigation (`1–6` range, `R` refresh, `/` search, `↑/↓` drawer patrol, `Esc` close).
 - **Secure by Default** — Built-in login screen with `HttpOnly` session cookies, auto-generated password when unspecified, HTTP Basic Auth for scripts, per-IP and global brute-force lockouts, plus loopback Host validation when `-no-auth` is enabled.
 - **Persistent SQLite Storage** — WAL-mode SQLite database with configurable retention (default: 7 days per-minute detail, **forever** for hourly totals & ports, 90 days for remote IPs).
 
@@ -35,8 +35,8 @@ A lightweight, single-binary per-service traffic telemetry panel for Linux VPS.
 Download the prebuilt tarball for your architecture (`amd64` or `arm64`) from [Releases](https://github.com/Tiath/netwho/releases), verify the checksum, and run the installer as `root`:
 
 ```bash
-# Replace v0.2.3 and amd64 (or arm64) as needed
-VERSION=v0.2.3
+# Replace v0.3.0 and amd64 (or arm64) as needed
+VERSION=v0.3.0
 ARCH=amd64
 
 curl -LO "https://github.com/Tiath/netwho/releases/download/${VERSION}/netwho-${VERSION}-linux-${ARCH}.tar.gz"
@@ -173,7 +173,7 @@ make build        # Build local binary into dist/netwho
 make linux        # Cross-compile static linux-amd64 & linux-arm64 binaries
 ```
 
-Pushing a version tag (`git tag v0.2.3 && git push origin v0.2.3`) triggers the [release workflow](.github/workflows/release.yml) to run `go vet` / `go test`, cross-compile static Linux binaries, generate `SHA256SUMS`, and publish a GitHub Release automatically.
+Pushing a version tag (`git tag v0.3.0 && git push origin v0.3.0`) triggers the [release workflow](.github/workflows/release.yml) to run `go vet` / `go test`, cross-compile static Linux binaries, generate `SHA256SUMS`, and publish a GitHub Release automatically.
 
 ## License
 
