@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>netwho · VPS 流量观测面板</title>
+<title>NetWho · VPS 流量观测面板</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%23242321%22/%3E%3Crect x=%226.5%22 y=%2214%22 width=%224%22 height=%2211%22 rx=%222%22 fill=%22%2384a4b8%22/%3E%3Crect x=%2214%22 y=%227%22 width=%224%22 height=%2218%22 rx=%222%22 fill=%22%23f9f5eb%22/%3E%3Crect x=%2221.5%22 y=%2211%22 width=%224%22 height=%2214%22 rx=%222%22 fill=%22%23b295a8%22/%3E%3C/svg%3E">
 <script>
 (function(){
@@ -27,7 +27,7 @@
   }
   document.documentElement.setAttribute('data-lang', l);
   document.documentElement.lang = l === 'zh' ? 'zh-CN' : 'en';
-  if (l === 'en') document.title = 'netwho · VPS Traffic Panel';
+  if (l === 'en') document.title = 'NetWho · VPS Traffic Panel';
 })();
 </script>
 <style>
@@ -57,7 +57,7 @@
         </div>
         <div class="brand-meta">
           <div class="brand-title">
-            <h1>netwho</h1>
+            <h1><a class="brand-link" href="https://github.com/Tiath/netwho" target="_blank" rel="noopener noreferrer" title="在 GitHub 上查看 NetWho" data-i18n-title="brand.githubTitle">NetWho</a></h1>
             <span class="brand-sep" aria-hidden="true">/</span>
             <span class="host" id="host" data-i18n="host.connecting">正在连接节点…</span>
           </div>
@@ -386,7 +386,7 @@
         </div>
         <div class="foot-right">
           <span class="foot-keys"><kbd>1-6</kbd> <span data-i18n="key.range">范围</span> · <kbd>R</kbd> <span data-i18n="key.refresh">刷新</span> · <kbd>/</kbd> <span data-i18n="key.search">搜索</span> · <kbd>↑↓</kbd> <span data-i18n="key.nav">巡检</span> · <kbd>Esc</kbd> <span data-i18n="key.close">关闭</span></span>
-          <span class="foot-ver" id="footVer"></span>
+          <span class="foot-ver"><a class="foot-brand-link" href="https://github.com/Tiath/netwho" target="_blank" rel="noopener noreferrer" title="在 GitHub 上查看 NetWho" data-i18n-title="brand.githubTitle">NetWho</a><span id="footVer"></span></span>
         </div>
       </footer>
     </main>
@@ -614,7 +614,7 @@
           <span class="pulse-dot" aria-hidden="true"></span>
           <span>NODE TELEMETRY GATEWAY</span>
         </div>
-        <h1>netwho</h1>
+        <h1>NetWho</h1>
         <p class="login-sub" data-i18n="login.sub">VPS 服务级实时流量观测面板</p>
       </div>
 

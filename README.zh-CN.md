@@ -1,6 +1,6 @@
 <div align="center">
 
-# netwho
+# NetWho
 
 **谁用了我的 VPS 流量？**  
 轻量级、单文件部署的 Linux VPS 按服务流量观测面板。
@@ -16,7 +16,7 @@
 
 ---
 
-**netwho** 是一个纯 Go 静态编译的单文件程序（无 cgo、前端页面已内嵌），安装在 Linux VPS 上即可通过浏览器清晰查看：**哪个服务、在什么时间范围内、用了多少入站与出站流量**。
+**NetWho** 是一个纯 Go 静态编译的单文件程序（无 cgo、前端页面已内嵌），安装在 Linux VPS 上即可通过浏览器清晰查看：**哪个服务、在什么时间范围内、用了多少入站与出站流量**。
 
 ## 核心特性
 
@@ -135,7 +135,7 @@ ssh -L 8090:127.0.0.1:8090 root@your-vps
 
 ### 实测验证场景（Linux 6.8，conntrack + Docker）
 
-| 测试场景 | 实际传输量 | `netwho` 面板归属 |
+| 测试场景 | 实际传输量 | NetWho 面板归属 |
 |---|---|---|
 | 终端直接运行 `curl` 下载 | 50 MB | `curl`（进程）50.59 MB |
 | `systemd-run --unit=bwtest-dl curl …` | 30 MB | `bwtest-dl`（systemd）30.38 MB |

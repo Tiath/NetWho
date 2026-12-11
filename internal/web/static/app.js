@@ -1,5 +1,5 @@
 'use strict';
-// netwho frontend: plain JS + hand-drawn SVG, zero external dependencies.
+// NetWho frontend: plain JS + hand-drawn SVG, zero external dependencies.
 
 const $ = (id) => document.getElementById(id);
 const SVGNS = 'http://www.w3.org/2000/svg';
@@ -14,7 +14,8 @@ const RATE_MODE_KEY = 'netwho.rateMode';
 // ---------- i18n (EN | 中文) ----------
 const I18N = {
   zh: {
-    pageTitle: 'netwho · VPS 流量观测面板',
+    pageTitle: 'NetWho · VPS 流量观测面板',
+    'brand.githubTitle': '在 GitHub 上查看 NetWho',
     'lang.aria': '切换语言',
     'host.connecting': '正在连接节点…',
     'host.subDefault': 'VPS 服务级流量观测',
@@ -284,7 +285,8 @@ const I18N = {
     loginErrNet: (msg) => `网络连接异常：${msg}`,
   },
   en: {
-    pageTitle: 'netwho · VPS Traffic Panel',
+    pageTitle: 'NetWho · VPS Traffic Panel',
+    'brand.githubTitle': 'View NetWho on GitHub',
     'lang.aria': 'Switch language',
     'host.connecting': 'Connecting…',
     'host.subDefault': 'Per-service VPS traffic telemetry',
@@ -388,7 +390,7 @@ const I18N = {
     'drawer.subnetShort': 'Subnet',
     'drawer.colIP': 'IP / Reverse DNS',
     'settings.title': 'Billing & Port Naming Settings',
-    'settings.sub': 'Saved in local SQLite and applied immediately without restarting netwho',
+    'settings.sub': 'Saved in local SQLite and applied immediately without restarting NetWho',
     'settings.quotaLabel': 'Monthly Traffic Quota (0 = unlimited)',
     'settings.quotaUnitAria': 'Quota unit',
     'settings.resetDayLabel': 'Monthly Reset Day (1–28)',
@@ -1282,7 +1284,7 @@ function renderAll() {
   const sm = state.summary;
   $('rangeLabel').textContent = `${fmtTime(sm.from, true)} — ${fmtTime(Math.min(sm.to, Date.now() / 1000), true)}`;
   if (state.meta?.version) {
-    $('footVer').textContent = `netwho ${state.meta.version}`;
+    $('footVer').textContent = ` ${state.meta.version}`;
   }
 }
 
@@ -1320,7 +1322,7 @@ function renderStatus(err) {
   if (m) {
     const st = m.status || {};
     const ifaces = st.external_ifaces?.join(', ') || t('noExtIfaces');
-    $('host').textContent = st.hostname || 'netwho';
+    $('host').textContent = st.hostname || 'NetWho';
     $('hostSub').textContent = t('hostSub', ifaces, m.interval_sec);
 
     const { tracked, ctMax, ratio } = currentConntrackStats();

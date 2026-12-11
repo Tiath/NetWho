@@ -1,4 +1,4 @@
-// netwho: per-service traffic panel for a Linux VPS.
+// NetWho: per-service traffic panel for a Linux VPS.
 package main
 
 import (
@@ -186,7 +186,7 @@ func main() {
 		defer c()
 		_ = srv.Shutdown(sctx)
 	}()
-	log.Printf("netwho %s listening on http://%s (data: %s)", version, *listen, *dataDir)
+	log.Printf("NetWho %s listening on http://%s (data: %s)", version, *listen, *dataDir)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Print(err)
 		cancel()
