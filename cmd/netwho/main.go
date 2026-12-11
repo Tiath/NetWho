@@ -97,6 +97,18 @@ func main() {
 	}
 	defer st.Close()
 
+	cliDefaults := web.Settings{
+		QuotaGB:   *quotaGB,
+		QuotaUnit: "gb",
+		QuotaMode: *quotaMode,
+		ResetDay:  *resetDay,
+		Rules:     *rules,
+	}
+	effSettings, settingsCustomized := web.LoadEffectiveSettings(st, cliDefaults)
+	if parsed, err := collector.ParseRules(effSettings.Rules); err == nil {
+		ruleMap = parsed
+	}
+
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
@@ -105,6 +117,7 @@ func main() {
 	var coll collector.Collector
 	if *demo {
 		d := collector.NewDemo(*interval)
+		d.SetRules(ruleMap)
 		if st.GetKV("demo_backfilled") == "" {
 			log.Printf("demo: generating 30 days of history...")
 			d.Backfill(30, a.Add)
@@ -160,7 +173,10 @@ func main() {
 			User: *user, Password: pw, NoAuth: *noAuth, LoopbackListen: isLoopback(*listen),
 			SessionTTL: *sessionTTL, Interval: *interval,
 			MinuteRetention: *retMinute, HourRetention: *retHour, RemoteRetention: *retRemote,
-			QuotaGB: *quotaGB, QuotaMode: *quotaMode, ResetDay: *resetDay, Version: version,
+			QuotaGB: effSettings.QuotaGB, QuotaUnit: effSettings.QuotaUnit,
+			QuotaMode: effSettings.QuotaMode, ResetDay: effSettings.ResetDay, Rules: effSettings.Rules,
+			Defaults: cliDefaults, HasDefaults: true, SettingsCustomized: settingsCustomized,
+			Version: version,
 		}, st, a, coll).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}

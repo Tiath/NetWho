@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"sync"
 	"time"
 
 	"netwho/internal/model"
@@ -14,10 +15,24 @@ import (
 type Demo struct {
 	Interval time.Duration
 	rng      *rand.Rand
+
+	mu      sync.RWMutex
+	rules   map[string]string
+	tracked int
 }
 
 func NewDemo(interval time.Duration) *Demo {
-	return &Demo{Interval: interval, rng: rand.New(rand.NewSource(42))}
+	return &Demo{Interval: interval, rng: rand.New(rand.NewSource(42)), rules: map[string]string{}, tracked: 186}
+}
+
+func (d *Demo) SetRules(rules map[string]string) {
+	cp := make(map[string]string, len(rules))
+	for k, v := range rules {
+		cp[k] = v
+	}
+	d.mu.Lock()
+	d.rules = cp
+	d.mu.Unlock()
 }
 
 type demoSvc struct {
@@ -56,20 +71,38 @@ var demoServices = []demoSvc{
 }
 
 func (d *Demo) Status() model.Status {
-	return model.Status{Collector: "demo", Hostname: "demo-vps", ExternalIfs: []string{"eth0"}, Conntrack: true, Accounting: true, Events: true, Docker: true,
-		Warnings: []string{"演示模式：数据为模拟生成"}}
+	d.mu.RLock()
+	tr := d.tracked
+	d.mu.RUnlock()
+	return model.Status{
+		Collector: "demo", Hostname: "demo-vps", ExternalIfs: []string{"eth0"},
+		Conntrack: true, Accounting: true, Events: true, Docker: true,
+		TrackedFlows: tr, ConntrackMax: 65536,
+		Warnings: []string{"演示模式：数据为模拟生成"},
+	}
 }
 
 // batch synthesises the traffic of one interval ending at t.
 func (d *Demo) batch(t time.Time, dt time.Duration) model.Batch {
-	b := model.Batch{Time: t, Interval: dt}
+	d.mu.RLock()
+	rules := d.rules
+	d.mu.RUnlock()
+
+	b := model.Batch{Time: t, Interval: dt, ActiveFlows: map[string]int{}}
 	hrs := dt.Hours()
 	hour := float64(t.Hour()) + float64(t.Minute())/60
 	day := float64(t.YearDay())
 	var sumRx, sumTx float64
+	totalConns := 0
 	for _, s := range demoServices {
 		if s.burst != [2]int{} && (t.Hour() < s.burst[0] || t.Hour() >= s.burst[1]) {
 			continue
+		}
+		svc := s.svc
+		if s.dir == model.DirIn {
+			if named, ok := RuleService(rules, s.proto, s.port); ok {
+				svc = named
+			}
 		}
 		f := 1.0
 		if s.peakHr >= 0 {
@@ -79,7 +112,7 @@ func (d *Demo) batch(t time.Time, dt time.Duration) model.Batch {
 			}
 			f = 0.25 + 1.5*math.Exp(-dist*dist/18)
 		}
-		f *= 0.85 + 0.3*math.Sin(day/3+float64(len(s.svc.Key))) // day-to-day drift
+		f *= 0.85 + 0.3*math.Sin(day/3+float64(len(svc.Key))) // day-to-day drift
 		f *= 0.7 + 0.6*d.rng.Float64()
 		if s.burst != [2]int{} {
 			f *= 24 / float64(s.burst[1]-s.burst[0]) / 4
@@ -88,15 +121,21 @@ func (d *Demo) batch(t time.Time, dt time.Duration) model.Batch {
 		tx := s.txMBh * hrs * f * 1e6
 		sumRx += rx
 		sumTx += tx
+		conns := max(1, int(math.Round(math.Sqrt(s.rxMBh+s.txMBh)*0.75*f)))
+		b.ActiveFlows[svc.Key] += conns
+		totalConns += conns
 		// split over a few remotes (skewed)
 		n := 1 + d.rng.Intn(3)
 		for i := 0; i < n; i++ {
 			share := 1.0 / float64(n)
 			r := s.remotes[int(math.Floor(math.Pow(d.rng.Float64(), 2.2)*float64(len(s.remotes))))]
-			b.Flows = append(b.Flows, model.FlowDelta{Service: s.svc, Proto: s.proto, Dir: s.dir, Port: s.port, Remote: r,
+			b.Flows = append(b.Flows, model.FlowDelta{Service: svc, Proto: s.proto, Dir: s.dir, Port: s.port, Remote: r,
 				Rx: uint64(rx * share), Tx: uint64(tx * share)})
 		}
 	}
+	d.mu.Lock()
+	d.tracked = totalConns
+	d.mu.Unlock()
 	// NIC sees a bit more than attributed: L2 headers, ARP, untracked packets
 	b.Ifaces = []model.IfaceDelta{
 		{Name: "eth0", External: true, Rx: uint64(sumRx * (1.025 + 0.01*d.rng.Float64())), Tx: uint64(sumTx * (1.018 + 0.01*d.rng.Float64()))},

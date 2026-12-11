@@ -7,10 +7,13 @@ import (
 	"encoding/json"
 	"io/fs"
 	"log"
+	"math"
 	"net"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"netwho/internal/agg"
@@ -27,19 +30,128 @@ var (
 	loginViewAttr = []byte(`data-view="login"`)
 )
 
+const (
+	settingsKVKey = "settings"
+	cliSnapKVKey  = "settings_cli"
+)
+
+// Settings holds runtime-editable billing and port-naming configuration persisted in SQLite.
+type Settings struct {
+	QuotaGB   float64 `json:"quota_gb"`
+	QuotaUnit string  `json:"quota_unit"` // gb (1000^3) | gib (1024^3)
+	QuotaMode string  `json:"quota_mode"` // sum | out | in | max
+	ResetDay  int     `json:"reset_day"`  // 1..28
+	Rules     string  `json:"rules"`      // proto/port=name,...
+}
+
+func normalizeSettings(s Settings) Settings {
+	if math.IsNaN(s.QuotaGB) || math.IsInf(s.QuotaGB, 0) || s.QuotaGB < 0 {
+		s.QuotaGB = 0
+	}
+	switch s.QuotaUnit {
+	case "gib":
+	default:
+		s.QuotaUnit = "gb"
+	}
+	switch s.QuotaMode {
+	case "sum", "out", "in", "max":
+	default:
+		s.QuotaMode = "sum"
+	}
+	if s.ResetDay < 1 || s.ResetDay > 28 {
+		s.ResetDay = 1
+	}
+	if m, err := collector.ParseRules(s.Rules); err == nil {
+		s.Rules = formatRules(m)
+	} else {
+		s.Rules = strings.TrimSpace(s.Rules)
+	}
+	return s
+}
+
+func formatRules(m map[string]string) string {
+	if len(m) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, k+"="+m[k])
+	}
+	return strings.Join(parts, ",")
+}
+
+// LoadEffectiveSettings reconciles CLI flag defaults with any user settings saved in SQLite.
+// If a CLI flag changed since the previous startup, the updated CLI flag wins; otherwise saved UI settings persist.
+func LoadEffectiveSettings(st *store.Store, cliDefaults Settings) (effective Settings, customized bool) {
+	cli := normalizeSettings(cliDefaults)
+	if st == nil {
+		return cli, false
+	}
+	rawSaved := st.GetKV(settingsKVKey)
+	rawSnap := st.GetKV(cliSnapKVKey)
+	if b, err := json.Marshal(cli); err == nil {
+		_ = st.SetKV(cliSnapKVKey, string(b))
+	}
+	if rawSaved == "" {
+		return cli, false
+	}
+	var saved Settings
+	if err := json.Unmarshal([]byte(rawSaved), &saved); err != nil {
+		return cli, false
+	}
+	saved = normalizeSettings(saved)
+	var prevCLI Settings
+	if rawSnap != "" && json.Unmarshal([]byte(rawSnap), &prevCLI) == nil {
+		prevCLI = normalizeSettings(prevCLI)
+		changed := false
+		if cli.QuotaGB != prevCLI.QuotaGB {
+			saved.QuotaGB = cli.QuotaGB
+			changed = true
+		}
+		if cli.QuotaMode != prevCLI.QuotaMode {
+			saved.QuotaMode = cli.QuotaMode
+			changed = true
+		}
+		if cli.ResetDay != prevCLI.ResetDay {
+			saved.ResetDay = cli.ResetDay
+			changed = true
+		}
+		if cli.Rules != prevCLI.Rules {
+			saved.Rules = cli.Rules
+			changed = true
+		}
+		if changed {
+			if b, err := json.Marshal(saved); err == nil {
+				_ = st.SetKV(settingsKVKey, string(b))
+			}
+		}
+	}
+	return saved, true
+}
+
 type Config struct {
-	User, Password  string
-	NoAuth          bool          // -no-auth: serve without login
-	LoopbackListen  bool          // listener only reachable from this machine
-	SessionTTL      time.Duration // how long a login lasts
-	MinuteRetention time.Duration
-	HourRetention   time.Duration
-	RemoteRetention time.Duration
-	Interval        time.Duration
-	QuotaGB         float64 // monthly allowance, 0 = none
-	QuotaMode       string  // sum | out | in | max
-	ResetDay        int     // day of month the billing cycle starts
-	Version         string
+	User, Password     string
+	NoAuth             bool          // -no-auth: serve without login
+	LoopbackListen     bool          // listener only reachable from this machine
+	SessionTTL         time.Duration // how long a login lasts
+	MinuteRetention    time.Duration
+	HourRetention      time.Duration
+	RemoteRetention    time.Duration
+	Interval           time.Duration
+	QuotaGB            float64 // monthly allowance, 0 = none (legacy fallback if Settings unset)
+	QuotaUnit          string  // gb | gib
+	QuotaMode          string  // sum | out | in | max
+	ResetDay           int     // day of month the billing cycle starts
+	Rules              string
+	Defaults           Settings
+	HasDefaults        bool
+	SettingsCustomized bool
+	Version            string
 }
 
 type Server struct {
@@ -48,10 +160,43 @@ type Server struct {
 	agg  *agg.Agg
 	coll collector.Collector
 	sess *sessions
+	rdns *rdnsCache
+
+	cfgMu      sync.RWMutex
+	defaults   Settings
+	settings   Settings
+	customized bool
 }
 
 func New(cfg Config, st *store.Store, a *agg.Agg, c collector.Collector) *Server {
-	return &Server{cfg: cfg, st: st, agg: a, coll: c, sess: newSessions(cfg.SessionTTL)}
+	cur := normalizeSettings(Settings{
+		QuotaGB:   cfg.QuotaGB,
+		QuotaUnit: cfg.QuotaUnit,
+		QuotaMode: cfg.QuotaMode,
+		ResetDay:  cfg.ResetDay,
+		Rules:     cfg.Rules,
+	})
+	def := cur
+	if cfg.HasDefaults {
+		def = normalizeSettings(cfg.Defaults)
+	}
+	return &Server{
+		cfg:        cfg,
+		st:         st,
+		agg:        a,
+		coll:       c,
+		sess:       newSessions(cfg.SessionTTL),
+		rdns:       newRDNSCache(),
+		defaults:   def,
+		settings:   cur,
+		customized: cfg.SettingsCustomized,
+	}
+}
+
+func (s *Server) currentSettings() (cur, def Settings, customized bool) {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	return s.settings, s.defaults, s.customized
 }
 
 func (s *Server) Handler() http.Handler {
@@ -64,8 +209,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/summary", s.summary)
 	mux.HandleFunc("GET /api/series", s.series)
 	mux.HandleFunc("GET /api/service", s.service)
+	mux.HandleFunc("GET /api/remotes", s.remotes)
+	mux.HandleFunc("GET /api/ports", s.ports)
+	mux.HandleFunc("GET /api/rdns", s.rdnsLookup)
 	mux.HandleFunc("GET /api/live", s.live)
 	mux.HandleFunc("GET /api/billing", s.billing)
+	mux.HandleFunc("GET /api/settings", s.getSettings)
+	mux.HandleFunc("POST /api/settings", s.saveSettings)
 	mux.HandleFunc("POST /api/login", s.login)
 	mux.HandleFunc("POST /api/logout", s.logout)
 	return s.auth(mux)
@@ -137,14 +287,21 @@ func rangeOf(r *http.Request) (int64, int64) {
 }
 
 func (s *Server) meta(w http.ResponseWriter, r *http.Request) {
+	var st any
+	if s.coll != nil {
+		st = s.coll.Status()
+	}
+	cur, _, customized := s.currentSettings()
 	writeJSON(w, map[string]any{
-		"status":           s.coll.Status(),
-		"version":          s.cfg.Version,
-		"auth":             !s.cfg.NoAuth,
-		"interval_sec":     s.cfg.Interval.Seconds(),
-		"minute_retention": s.cfg.MinuteRetention.Seconds(),
-		"hour_retention":   s.cfg.HourRetention.Seconds(),
-		"now":              time.Now().Unix(),
+		"status":              st,
+		"version":             s.cfg.Version,
+		"auth":                !s.cfg.NoAuth,
+		"interval_sec":        s.cfg.Interval.Seconds(),
+		"minute_retention":    s.cfg.MinuteRetention.Seconds(),
+		"hour_retention":      s.cfg.HourRetention.Seconds(),
+		"settings":            cur,
+		"settings_customized": customized,
+		"now":                 time.Now().Unix(),
 	}, nil)
 }
 
@@ -163,19 +320,51 @@ func (s *Server) series(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) service(w http.ResponseWriter, r *http.Request) {
 	from, to := rangeOf(r)
-	d, err := s.st.ServiceDetail(r.URL.Query().Get("key"), from, to, 30)
+	subnet := r.URL.Query().Get("subnet") == "1"
+	d, err := s.st.ServiceDetail(r.URL.Query().Get("key"), from, to, subnet, 50)
 	writeJSON(w, d, err)
+}
+
+func (s *Server) remotes(w http.ResponseWriter, r *http.Request) {
+	from, to := rangeOf(r)
+	subnet := r.URL.Query().Get("subnet") == "1"
+	list, err := s.st.GlobalRemotes(from, to, subnet, 100)
+	writeJSON(w, map[string]any{"from": from, "to": to, "subnet": subnet, "remotes": list}, err)
+}
+
+func (s *Server) ports(w http.ResponseWriter, r *http.Request) {
+	from, to := rangeOf(r)
+	list, err := s.st.GlobalPorts(from, to, 100)
+	writeJSON(w, map[string]any{"from": from, "to": to, "ports": list}, err)
+}
+
+func (s *Server) rdnsLookup(w http.ResponseWriter, r *http.Request) {
+	raw := r.URL.Query().Get("ips")
+	if raw == "" {
+		writeJSON(w, map[string]string{}, nil)
+		return
+	}
+	demoMode := s.coll != nil && s.coll.Status().Collector == "demo"
+	res := s.rdns.LookupBatch(r.Context(), strings.Split(raw, ","), demoMode)
+	writeJSON(w, res, nil)
 }
 
 func (s *Server) live(w http.ResponseWriter, r *http.Request) {
 	since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
-	writeJSON(w, s.agg.Live(since), nil)
+	lv := s.agg.Live(since)
+	if s.coll != nil {
+		st := s.coll.Status()
+		lv.TrackedFlows = st.TrackedFlows
+		lv.ConntrackMax = st.ConntrackMax
+	}
+	writeJSON(w, lv, nil)
 }
 
 // billing reports usage in the current monthly cycle against the quota.
 func (s *Server) billing(w http.ResponseWriter, r *http.Request) {
+	cur, _, _ := s.currentSettings()
 	now := time.Now()
-	day := s.cfg.ResetDay
+	day := cur.ResetDay
 	if day < 1 || day > 28 {
 		day = 1
 	}
@@ -190,7 +379,7 @@ func (s *Server) billing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var used uint64
-	switch s.cfg.QuotaMode {
+	switch cur.QuotaMode {
 	case "out":
 		used = tx
 	case "in":
@@ -206,9 +395,116 @@ func (s *Server) billing(w http.ResponseWriter, r *http.Request) {
 	if elapsed > 3600 {
 		projected = uint64(float64(used) / elapsed * total)
 	}
+	unitBytes := 1e9
+	if cur.QuotaUnit == "gib" {
+		unitBytes = float64(1 << 30)
+	}
 	writeJSON(w, map[string]any{
-		"start": start.Unix(), "end": end.Unix(),
-		"rx": rx, "tx": tx, "used": used, "mode": s.cfg.QuotaMode,
-		"quota": uint64(s.cfg.QuotaGB * 1e9), "projected": projected,
+		"start": start.Unix(), "end": end.Unix(), "now": now.Unix(),
+		"rx": rx, "tx": tx, "used": used, "mode": cur.QuotaMode,
+		"quota": uint64(cur.QuotaGB * unitBytes), "quota_gb": cur.QuotaGB,
+		"quota_unit": cur.QuotaUnit, "reset_day": day, "projected": projected,
 	}, nil)
+}
+
+func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
+	cur, def, customized := s.currentSettings()
+	writeJSON(w, map[string]any{
+		"settings":   cur,
+		"defaults":   def,
+		"customized": customized,
+	}, nil)
+}
+
+func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Reset     bool    `json:"reset"`
+		QuotaGB   float64 `json:"quota_gb"`
+		QuotaUnit string  `json:"quota_unit"`
+		QuotaMode string  `json:"quota_mode"`
+		ResetDay  int     `json:"reset_day"`
+		Rules     string  `json:"rules"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON payload")
+		return
+	}
+
+	s.cfgMu.Lock()
+	def := s.defaults
+	if req.Reset {
+		if s.st != nil {
+			if err := s.st.DeleteKV(settingsKVKey); err != nil {
+				s.cfgMu.Unlock()
+				writeErr(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+		}
+		s.settings = def
+		s.customized = false
+		s.cfgMu.Unlock()
+		if s.coll != nil {
+			if m, err := collector.ParseRules(def.Rules); err == nil {
+				s.coll.SetRules(m)
+			}
+		}
+		writeJSON(w, map[string]any{"settings": def, "defaults": def, "customized": false}, nil)
+		return
+	}
+	s.cfgMu.Unlock()
+
+	if math.IsNaN(req.QuotaGB) || math.IsInf(req.QuotaGB, 0) || req.QuotaGB < 0 || req.QuotaGB > 1e7 {
+		writeErr(w, http.StatusBadRequest, "invalid quota_gb (must be >= 0)")
+		return
+	}
+	if req.QuotaUnit == "" {
+		req.QuotaUnit = "gb"
+	}
+	if req.QuotaUnit != "gb" && req.QuotaUnit != "gib" {
+		writeErr(w, http.StatusBadRequest, "invalid quota_unit (want gb or gib)")
+		return
+	}
+	switch req.QuotaMode {
+	case "sum", "out", "in", "max":
+	default:
+		writeErr(w, http.StatusBadRequest, "invalid quota_mode (want sum, out, in, or max)")
+		return
+	}
+	if req.ResetDay < 1 || req.ResetDay > 28 {
+		writeErr(w, http.StatusBadRequest, "invalid reset_day (want 1..28)")
+		return
+	}
+	ruleMap, err := collector.ParseRules(req.Rules)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	next := Settings{
+		QuotaGB:   req.QuotaGB,
+		QuotaUnit: req.QuotaUnit,
+		QuotaMode: req.QuotaMode,
+		ResetDay:  req.ResetDay,
+		Rules:     formatRules(ruleMap),
+	}
+	if s.st != nil {
+		raw, err := json.Marshal(next)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if err := s.st.SetKV(settingsKVKey, string(raw)); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	s.cfgMu.Lock()
+	s.settings = next
+	s.customized = true
+	def = s.defaults
+	s.cfgMu.Unlock()
+
+	if s.coll != nil {
+		s.coll.SetRules(ruleMap)
+	}
+	writeJSON(w, map[string]any{"settings": next, "defaults": def, "customized": true}, nil)
 }

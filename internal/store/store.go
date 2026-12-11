@@ -5,6 +5,9 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"net/netip"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -69,6 +72,11 @@ func (s *Store) GetKV(k string) string {
 
 func (s *Store) SetKV(k, v string) error {
 	_, err := s.db.Exec(`INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, k, v)
+	return err
+}
+
+func (s *Store) DeleteKV(k string) error {
+	_, err := s.db.Exec(`DELETE FROM kv WHERE k=?`, k)
 	return err
 }
 
@@ -283,13 +291,14 @@ func Resolution(from, to int64, minuteRetention time.Duration) (svcTable, nicTab
 }
 
 type ServiceTotal struct {
-	ID    int64       `json:"id"`
-	Key   string      `json:"key"`
-	Name  string      `json:"name"`
-	Kind  string      `json:"kind"`
-	Rx    uint64      `json:"rx"`
-	Tx    uint64      `json:"tx"`
-	Ports []PortTotal `json:"ports"`
+	ID       int64       `json:"id"`
+	Key      string      `json:"key"`
+	Name     string      `json:"name"`
+	Kind     string      `json:"kind"`
+	LastSeen int64       `json:"last_seen"`
+	Rx       uint64      `json:"rx"`
+	Tx       uint64      `json:"tx"`
+	Ports    []PortTotal `json:"ports"`
 }
 
 type PortTotal struct {
@@ -308,13 +317,16 @@ type IfaceTotal struct {
 }
 
 type Summary struct {
-	From       int64          `json:"from"`
-	To         int64          `json:"to"`
-	Bucket     int64          `json:"bucket"`
-	Nic        RxTxJSON       `json:"nic"`
-	Attributed RxTxJSON       `json:"attributed"`
-	Services   []ServiceTotal `json:"services"`
-	Ifaces     []IfaceTotal   `json:"ifaces"`
+	From           int64          `json:"from"`
+	To             int64          `json:"to"`
+	Bucket         int64          `json:"bucket"`
+	Nic            RxTxJSON       `json:"nic"`
+	Attributed     RxTxJSON       `json:"attributed"`
+	PrevActive     bool           `json:"prev_active"`
+	PrevNic        RxTxJSON       `json:"prev_nic"`
+	PrevAttributed RxTxJSON       `json:"prev_attributed"`
+	Services       []ServiceTotal `json:"services"`
+	Ifaces         []IfaceTotal   `json:"ifaces"`
 }
 
 type RxTxJSON struct {
@@ -328,7 +340,7 @@ func (s *Store) Summary(from, to int64, minuteRetention time.Duration, portsPerS
 	svcT, nicT, b := Resolution(from, to, minuteRetention)
 	f := floorTo(from, b)
 	out := &Summary{From: from, To: to, Bucket: b, Services: []ServiceTotal{}, Ifaces: []IfaceTotal{}}
-	rows, err := s.db.Query(`SELECT s.id, s.key, s.name, s.kind, SUM(t.rx), SUM(t.tx) FROM `+svcT+` t JOIN services s ON s.id=t.svc
+	rows, err := s.db.Query(`SELECT s.id, s.key, s.name, s.kind, s.last_seen, SUM(t.rx), SUM(t.tx) FROM `+svcT+` t JOIN services s ON s.id=t.svc
 		WHERE t.ts >= ? AND t.ts < ? GROUP BY s.id ORDER BY SUM(t.rx)+SUM(t.tx) DESC`, f, to)
 	if err != nil {
 		return nil, err
@@ -337,7 +349,7 @@ func (s *Store) Summary(from, to int64, minuteRetention time.Duration, portsPerS
 	for rows.Next() {
 		var st ServiceTotal
 		var rx, tx int64
-		if err := rows.Scan(&st.ID, &st.Key, &st.Name, &st.Kind, &rx, &tx); err != nil {
+		if err := rows.Scan(&st.ID, &st.Key, &st.Name, &st.Kind, &st.LastSeen, &rx, &tx); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -393,6 +405,24 @@ func (s *Store) Summary(from, to int64, minuteRetention time.Duration, portsPerS
 			}
 		}
 		rows.Close()
+	}
+
+	// Period-over-period baseline for the immediately preceding equal span (up to 90d).
+	if span := to - from; span > 0 && span <= 90*86400 {
+		prevFrom, prevTo := from-span, from
+		pSvcT, pNicT, pb := Resolution(prevFrom, prevTo, minuteRetention)
+		pf := floorTo(prevFrom, pb)
+		var nicCnt, svcCnt int64
+		var pNicRx, pNicTx, pAttRx, pAttTx sql.NullInt64
+		_ = s.db.QueryRow(`SELECT COUNT(*), SUM(CASE WHEN ext=1 THEN rx ELSE 0 END), SUM(CASE WHEN ext=1 THEN tx ELSE 0 END)
+			FROM `+pNicT+` WHERE ts >= ? AND ts < ?`, pf, prevTo).Scan(&nicCnt, &pNicRx, &pNicTx)
+		_ = s.db.QueryRow(`SELECT COUNT(*), SUM(rx), SUM(tx)
+			FROM `+pSvcT+` WHERE ts >= ? AND ts < ?`, pf, prevTo).Scan(&svcCnt, &pAttRx, &pAttTx)
+		if nicCnt > 0 || svcCnt > 0 {
+			out.PrevActive = true
+			out.PrevNic = RxTxJSON{Rx: uint64(max(0, pNicRx.Int64)), Tx: uint64(max(0, pNicTx.Int64))}
+			out.PrevAttributed = RxTxJSON{Rx: uint64(max(0, pAttRx.Int64)), Tx: uint64(max(0, pAttTx.Int64))}
+		}
 	}
 	return out, nil
 }
@@ -505,13 +535,62 @@ type Detail struct {
 }
 
 type RemoteTotal struct {
-	IP string `json:"ip"`
-	Rx uint64 `json:"rx"`
-	Tx uint64 `json:"tx"`
+	IP      string `json:"ip"`
+	IPCount int    `json:"ip_count,omitempty"`
+	Rx      uint64 `json:"rx"`
+	Tx      uint64 `json:"tx"`
+}
+
+type PeerService struct {
+	Key  string `json:"key"`
+	Name string `json:"name"`
+	Kind string `json:"kind"`
+	Rx   uint64 `json:"rx"`
+	Tx   uint64 `json:"tx"`
+}
+
+type GlobalRemote struct {
+	IP       string        `json:"ip"`
+	IPCount  int           `json:"ip_count,omitempty"`
+	Rx       uint64        `json:"rx"`
+	Tx       uint64        `json:"tx"`
+	SvcCount int           `json:"svc_count"`
+	Services []PeerService `json:"services"`
+}
+
+type GlobalPort struct {
+	Proto    string        `json:"proto"`
+	Dir      string        `json:"dir"`
+	Port     int           `json:"port"`
+	Rx       uint64        `json:"rx"`
+	Tx       uint64        `json:"tx"`
+	SvcCount int           `json:"svc_count"`
+	Services []PeerService `json:"services"`
+}
+
+// groupRemoteKey optionally aggregates IPv4 into /24 and IPv6 into /48 prefixes.
+func groupRemoteKey(ip string, subnet bool) string {
+	if !subnet || ip == "" || ip == OtherRemote || strings.HasPrefix(ip, "(") {
+		return ip
+	}
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	a = a.Unmap()
+	bits := 48
+	if a.Is4() {
+		bits = 24
+	}
+	p, err := a.Prefix(bits)
+	if err != nil {
+		return ip
+	}
+	return p.Masked().String()
 }
 
 // ServiceDetail returns the port and remote-IP breakdown of one service (hour granularity).
-func (s *Store) ServiceDetail(key string, from, to int64, limit int) (*Detail, error) {
+func (s *Store) ServiceDetail(key string, from, to int64, subnet bool, limit int) (*Detail, error) {
 	out := &Detail{Ports: []PortTotal{}, Remotes: []RemoteTotal{}}
 	var id int64
 	if err := s.db.QueryRow(`SELECT id FROM services WHERE key=?`, key).Scan(&id); err != nil {
@@ -537,22 +616,246 @@ func (s *Store) ServiceDetail(key string, from, to int64, limit int) (*Detail, e
 		out.Ports = append(out.Ports, p)
 	}
 	rows.Close()
-	rows, err = s.db.Query(`SELECT remote, SUM(rx), SUM(tx) FROM remote_hour WHERE svc=? AND ts >= ? AND ts < ?
-		GROUP BY remote ORDER BY (remote = ?) ASC, SUM(rx)+SUM(tx) DESC LIMIT ?`, id, f, to, OtherRemote, limit)
+
+	if !subnet {
+		rows, err = s.db.Query(`SELECT remote, SUM(rx), SUM(tx) FROM remote_hour WHERE svc=? AND ts >= ? AND ts < ?
+			GROUP BY remote ORDER BY (remote = ?) ASC, SUM(rx)+SUM(tx) DESC LIMIT ?`, id, f, to, OtherRemote, limit)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var r RemoteTotal
+			var rx, tx int64
+			if err := rows.Scan(&r.IP, &rx, &tx); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			r.Rx, r.Tx = uint64(rx), uint64(tx)
+			if r.IP != OtherRemote {
+				r.IPCount = 1
+			}
+			out.Remotes = append(out.Remotes, r)
+		}
+		rows.Close()
+		return out, nil
+	}
+
+	rows, err = s.db.Query(`SELECT remote, SUM(rx), SUM(tx) FROM remote_hour WHERE svc=? AND ts >= ? AND ts < ? GROUP BY remote`, id, f, to)
 	if err != nil {
 		return nil, err
 	}
+	type remAgg struct {
+		rx, tx uint64
+		ips    map[string]struct{}
+	}
+	byKey := map[string]*remAgg{}
 	for rows.Next() {
-		var r RemoteTotal
+		var raw string
 		var rx, tx int64
-		if err := rows.Scan(&r.IP, &rx, &tx); err != nil {
+		if err := rows.Scan(&raw, &rx, &tx); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		r.Rx, r.Tx = uint64(rx), uint64(tx)
-		out.Remotes = append(out.Remotes, r)
+		gk := groupRemoteKey(raw, true)
+		ag := byKey[gk]
+		if ag == nil {
+			ag = &remAgg{ips: map[string]struct{}{}}
+			byKey[gk] = ag
+		}
+		ag.rx += uint64(rx)
+		ag.tx += uint64(tx)
+		if raw != OtherRemote {
+			ag.ips[raw] = struct{}{}
+		}
 	}
 	rows.Close()
+	for ip, ag := range byKey {
+		out.Remotes = append(out.Remotes, RemoteTotal{IP: ip, IPCount: len(ag.ips), Rx: ag.rx, Tx: ag.tx})
+	}
+	sort.Slice(out.Remotes, func(i, j int) bool {
+		oi, oj := out.Remotes[i].IP == OtherRemote, out.Remotes[j].IP == OtherRemote
+		if oi != oj {
+			return !oi
+		}
+		si, sj := out.Remotes[i].Rx+out.Remotes[i].Tx, out.Remotes[j].Rx+out.Remotes[j].Tx
+		if si != sj {
+			return si > sj
+		}
+		return out.Remotes[i].IP < out.Remotes[j].IP
+	})
+	if limit > 0 && len(out.Remotes) > limit {
+		out.Remotes = out.Remotes[:limit]
+	}
+	return out, nil
+}
+
+// GlobalRemotes aggregates remote IPs (or /24 & /48 subnets) across all services in [from, to).
+func (s *Store) GlobalRemotes(from, to int64, subnet bool, limit int) ([]GlobalRemote, error) {
+	f := floorTo(from, 3600)
+	rows, err := s.db.Query(`SELECT r.remote, s.key, s.name, s.kind, SUM(r.rx), SUM(r.tx)
+		FROM remote_hour r JOIN services s ON s.id=r.svc
+		WHERE r.ts >= ? AND r.ts < ? GROUP BY r.remote, s.id`, f, to)
+	if err != nil {
+		return nil, err
+	}
+	type gEntry struct {
+		rx, tx uint64
+		ips    map[string]struct{}
+		svcs   map[string]*PeerService
+	}
+	byKey := map[string]*gEntry{}
+	for rows.Next() {
+		var raw, sKey, sName, sKind string
+		var rx, tx int64
+		if err := rows.Scan(&raw, &sKey, &sName, &sKind, &rx, &tx); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		gk := groupRemoteKey(raw, subnet)
+		e := byKey[gk]
+		if e == nil {
+			e = &gEntry{ips: map[string]struct{}{}, svcs: map[string]*PeerService{}}
+			byKey[gk] = e
+		}
+		urx, utx := uint64(rx), uint64(tx)
+		e.rx += urx
+		e.tx += utx
+		if raw != OtherRemote {
+			e.ips[raw] = struct{}{}
+		}
+		ps := e.svcs[sKey]
+		if ps == nil {
+			ps = &PeerService{Key: sKey, Name: sName, Kind: sKind}
+			e.svcs[sKey] = ps
+		}
+		ps.Rx += urx
+		ps.Tx += utx
+	}
+	rows.Close()
+
+	out := make([]GlobalRemote, 0, len(byKey))
+	for ip, e := range byKey {
+		svcs := make([]PeerService, 0, len(e.svcs))
+		for _, ps := range e.svcs {
+			svcs = append(svcs, *ps)
+		}
+		sort.Slice(svcs, func(i, j int) bool {
+			si, sj := svcs[i].Rx+svcs[i].Tx, svcs[j].Rx+svcs[j].Tx
+			if si != sj {
+				return si > sj
+			}
+			return svcs[i].Key < svcs[j].Key
+		})
+		svcCount := len(svcs)
+		if len(svcs) > 5 {
+			svcs = svcs[:5]
+		}
+		out = append(out, GlobalRemote{
+			IP: ip, IPCount: len(e.ips), Rx: e.rx, Tx: e.tx,
+			SvcCount: svcCount, Services: svcs,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		oi, oj := out[i].IP == OtherRemote, out[j].IP == OtherRemote
+		if oi != oj {
+			return !oi
+		}
+		si, sj := out[i].Rx+out[i].Tx, out[j].Rx+out[j].Tx
+		if si != sj {
+			return si > sj
+		}
+		return out[i].IP < out[j].IP
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+// GlobalPorts aggregates ports across all services in [from, to).
+func (s *Store) GlobalPorts(from, to int64, limit int) ([]GlobalPort, error) {
+	f := floorTo(from, 3600)
+	rows, err := s.db.Query(`SELECT p.proto, p.dir, p.port, s.key, s.name, s.kind, SUM(p.rx), SUM(p.tx)
+		FROM port_hour p JOIN services s ON s.id=p.svc
+		WHERE p.ts >= ? AND p.ts < ? GROUP BY p.proto, p.dir, p.port, s.id`, f, to)
+	if err != nil {
+		return nil, err
+	}
+	type pKey struct {
+		proto, dir string
+		port       int
+	}
+	type pEntry struct {
+		rx, tx uint64
+		svcs   map[string]*PeerService
+	}
+	byKey := map[pKey]*pEntry{}
+	for rows.Next() {
+		var proto, dir, sKey, sName, sKind string
+		var port int
+		var rx, tx int64
+		if err := rows.Scan(&proto, &dir, &port, &sKey, &sName, &sKind, &rx, &tx); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		pk := pKey{proto, dir, port}
+		e := byKey[pk]
+		if e == nil {
+			e = &pEntry{svcs: map[string]*PeerService{}}
+			byKey[pk] = e
+		}
+		urx, utx := uint64(rx), uint64(tx)
+		e.rx += urx
+		e.tx += utx
+		ps := e.svcs[sKey]
+		if ps == nil {
+			ps = &PeerService{Key: sKey, Name: sName, Kind: sKind}
+			e.svcs[sKey] = ps
+		}
+		ps.Rx += urx
+		ps.Tx += utx
+	}
+	rows.Close()
+
+	out := make([]GlobalPort, 0, len(byKey))
+	for pk, e := range byKey {
+		svcs := make([]PeerService, 0, len(e.svcs))
+		for _, ps := range e.svcs {
+			svcs = append(svcs, *ps)
+		}
+		sort.Slice(svcs, func(i, j int) bool {
+			si, sj := svcs[i].Rx+svcs[i].Tx, svcs[j].Rx+svcs[j].Tx
+			if si != sj {
+				return si > sj
+			}
+			return svcs[i].Key < svcs[j].Key
+		})
+		svcCount := len(svcs)
+		if len(svcs) > 5 {
+			svcs = svcs[:5]
+		}
+		out = append(out, GlobalPort{
+			Proto: pk.proto, Dir: pk.dir, Port: pk.port,
+			Rx: e.rx, Tx: e.tx, SvcCount: svcCount, Services: svcs,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		oi, oj := out[i].Port == 0, out[j].Port == 0
+		if oi != oj {
+			return !oi
+		}
+		si, sj := out[i].Rx+out[i].Tx, out[j].Rx+out[j].Tx
+		if si != sj {
+			return si > sj
+		}
+		if out[i].Proto != out[j].Proto {
+			return out[i].Proto < out[j].Proto
+		}
+		return out[i].Port < out[j].Port
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
 	return out, nil
 }
 

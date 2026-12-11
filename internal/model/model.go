@@ -46,11 +46,12 @@ type IfaceDelta struct {
 
 // Batch is everything one collection tick produced.
 type Batch struct {
-	Time     time.Time
-	Interval time.Duration
-	Flows    []FlowDelta
-	Ifaces   []IfaceDelta
-	Internal uint64 // bytes between local endpoints (loopback, host<->container), excluded from totals
+	Time        time.Time
+	Interval    time.Duration
+	Flows       []FlowDelta
+	Ifaces      []IfaceDelta
+	Internal    uint64         // bytes between local endpoints (loopback, host<->container), excluded from totals
+	ActiveFlows map[string]int // service key -> currently active external connections
 }
 
 // Status describes collector health, shown in the UI so missing data is never silent.
@@ -63,5 +64,6 @@ type Status struct {
 	Events       bool     `json:"events"`
 	Docker       bool     `json:"docker"`
 	TrackedFlows int      `json:"tracked_flows"`
+	ConntrackMax int      `json:"conntrack_max"`
 	Warnings     []string `json:"warnings"`
 }

@@ -21,10 +21,10 @@
 ## 核心特性
 
 - **精准服务归属**：自动按 **systemd 服务**（`nginx`、`xray`…）、**Docker 容器**（按容器名映射，短生命周期 `--rm` 复用 IP 也能准确区分）、**裸进程**、**内核 socket**（如 WireGuard）以及**转发流量**（NAT / VPN 客户端 / iptables 端口中转）归属流量。
-- **服务明细下钻**：点击任意服务即可查看时间趋势曲线、端口分布（入站看本机端口、出站看目标端口）以及 Top 对端 IP 排行。
-- **网卡实测对账**：将服务归属合计与外网网卡计数（`/proc/net/dev`）实时对账，透明展示「未归属」差额（L2 帧头、ARP、未跟踪包），确保面板数据与服务商账单对得上。
-- **计费周期与配额预测**：支持按服务商计费口径（`sum` / `out` / `in` / `max`）统计本周期用量、自定义账单重置日（1–28）、配额进度告警及月底用量预测。
-- **零外部依赖的现代面板**：手绘 SVG 图表与实时速率曲线，内置 **`EN | 中文`** Tab 签切换（默认跟随浏览器语言，点击后自动持久化到浏览器）、浅色 / 深色双主题（Champagne Slate × 莫兰迪点缀色）与快捷键（`R` 刷新、`/` 搜索、`Esc` 关闭）。
+- **多维排行与明细下钻**：支持在**服务排行**、**全局对端 IP**、**全局端口**三大视角间切换；点击服务可查看区间柱图与近 10 分钟实时曲线、实时活跃连接数、端口分布、异步反向 DNS（PTR）域名以及 `/24` · `/48` 网段聚合。
+- **网卡对账与内核连接表水位**：将服务归属合计与外网网卡计数（`/proc/net/dev`）实时对账，透明展示「未归属」差额，并在探针浮层实时展示内核 `conntrack` 表容量水位（`tracked_flows / nf_conntrack_max`）。
+- **计费周期、环比与在线配置**：支持按服务商计费口径（`sum` / `out` / `in` / `max`）及 `GB` / `GiB` 单位统计配额，提供时间进度对比游标、剩余日均可用额度、KPI 周期环比涨跌，并支持在网页端直接修改配额与入站端口命名规则（免重启立即生效）。
+- **零外部依赖的现代面板**：手绘 SVG 图表（支持拖拽框选放大、单柱点击下钻、实时曲线服务归属悬浮提示）、`GB/GiB` 与 `Mbps/MB/s` 一键切换、**`EN | 中文`** 双语切换、浅色 / 深色双主题（Champagne Slate × 莫兰迪点缀色）与全套键盘快捷键（`1–6` 范围、`R` 刷新、`/` 搜索、`↑/↓` 抽屉巡检、`Esc` 关闭）。
 - **开箱即用的安全鉴权**：默认启用网页登录（`HttpOnly` Cookie 会话），未设密码时自动随机生成；支持脚本 HTTP Basic 认证、按 IP 与全局双层防爆破锁定，以及 `-no-auth` 本机监听时的防 DNS rebinding `Host` 校验。
 - **轻量 SQLite 持久化**：WAL 模式落盘，数据保留时长均可配置（默认分钟明细 7 天、小时汇总与端口明细**永久保留**、对端 IP 明细 90 天）。
 
@@ -36,7 +36,7 @@
 
 ```bash
 # 按需替换为最新版本号及架构（amd64 / arm64）
-VERSION=v0.2.3
+VERSION=v0.3.0
 ARCH=amd64
 
 curl -LO "https://github.com/Tiath/netwho/releases/download/${VERSION}/netwho-${VERSION}-linux-${ARCH}.tar.gz"
@@ -173,7 +173,7 @@ make build        # 编译本地可执行文件至 dist/netwho
 make linux        # 交叉编译 linux-amd64 / linux-arm64 静态二进制
 ```
 
-推送版本标签（如 `git tag v0.2.3 && git push origin v0.2.3`）会自动触发 [release 工作流](.github/workflows/release.yml)，完成 `go vet` 与单元测试、跨架构编译、生成 `SHA256SUMS` 并发布 GitHub Release。
+推送版本标签（如 `git tag v0.3.0 && git push origin v0.3.0`）会自动触发 [release 工作流](.github/workflows/release.yml)，完成 `go vet` 与单元测试、跨架构编译、生成 `SHA256SUMS` 并发布 GitHub Release。
 
 ## 开源授权
 

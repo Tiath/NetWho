@@ -43,6 +43,8 @@ type conntrackCollector struct {
 
 	prevIf map[string]ifCounters
 
+	rulesCh chan map[string]string
+
 	mu       sync.Mutex
 	status   model.Status
 	nftAdded bool
@@ -98,10 +100,48 @@ func New(opts Options) (Collector, error) {
 		pending:    map[flowKey]bool{},
 		acc:        map[accKey]*model.FlowDelta{},
 		prevIf:     map[string]ifCounters{},
-		status:     model.Status{Collector: "conntrack", Hostname: host},
+		rulesCh:    make(chan map[string]string, 1),
+		status:     model.Status{Collector: "conntrack", Hostname: host, ConntrackMax: readConntrackMax()},
 	}
-	c.res = newResolver(c.docker, opts.Rules)
+	c.res = newResolver(c.docker, cloneRules(opts.Rules))
 	return c, nil
+}
+
+func cloneRules(in map[string]string) map[string]string {
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+
+func (c *conntrackCollector) SetRules(rules map[string]string) {
+	cp := cloneRules(rules)
+	for {
+		select {
+		case c.rulesCh <- cp:
+			return
+		default:
+			select {
+			case <-c.rulesCh:
+			default:
+			}
+		}
+	}
+}
+
+func readConntrackMax() int {
+	for _, p := range []string{
+		"/proc/sys/net/netfilter/nf_conntrack_max",
+		"/proc/sys/net/nf_conntrack_max",
+	} {
+		if s := readTrim(p); s != "" {
+			if n, err := strconv.Atoi(s); err == nil && n > 0 {
+				return n
+			}
+		}
+	}
+	return 0
 }
 
 func (c *conntrackCollector) Status() model.Status {
@@ -150,6 +190,8 @@ func (c *conntrackCollector) Run(ctx context.Context, out chan<- model.Batch) er
 		s.Warnings = warnings
 		s.Docker = c.docker.available()
 		s.ExternalIfs = c.external
+		s.TrackedFlows = len(c.flows)
+		s.ConntrackMax = readConntrackMax()
 	})
 
 	tick := time.NewTicker(c.opts.Interval)
@@ -165,14 +207,38 @@ func (c *conntrackCollector) Run(ctx context.Context, out chan<- model.Batch) er
 		if err := c.poll(dump, false); err != nil {
 			log.Printf("conntrack dump: %v", err)
 		}
-		b := model.Batch{Time: now, Interval: now.Sub(last), Ifaces: c.readIfaces(false), Internal: c.internal}
+		active := make(map[string]int)
+		for _, st := range c.flows {
+			if st.attr == nil || st.attr.internal {
+				continue
+			}
+			svc := st.attr.svc
+			if svc.Key == "" {
+				svc = unknownService(st.attr)
+			}
+			active[svc.Key]++
+		}
+		b := model.Batch{
+			Time:        now,
+			Interval:    now.Sub(last),
+			Ifaces:      c.readIfaces(false),
+			Internal:    c.internal,
+			ActiveFlows: active,
+		}
 		last = now
 		for _, d := range c.acc {
 			b.Flows = append(b.Flows, *d)
 		}
 		c.acc = map[accKey]*model.FlowDelta{}
 		c.internal = 0
-		c.setStatus(func(s *model.Status) { s.TrackedFlows = len(c.flows) })
+		totalFlows := len(c.flows)
+		ctMax := readConntrackMax()
+		c.setStatus(func(s *model.Status) {
+			s.TrackedFlows = totalFlows
+			if ctMax > 0 {
+				s.ConntrackMax = ctMax
+			}
+		})
 		out <- b // the aggregator reads until this collector returns, so this never blocks forever
 	}
 
@@ -193,6 +259,8 @@ func (c *conntrackCollector) Run(ctx context.Context, out chan<- model.Batch) er
 			return nil
 		case ev := <-events:
 			c.handleEvent(ev)
+		case rules := <-c.rulesCh:
+			c.applyRules(rules)
 		case <-resolveTick.C:
 			c.resolvePending()
 		case <-topoTick.C:
@@ -486,6 +554,28 @@ func unknownService(a *attribution) model.Service {
 		return model.Service{Key: "unknown:in", Name: "未识别 (入站)", Kind: model.KindUnknown}
 	}
 	return model.Service{Key: "unknown:out", Name: "未识别 (出站)", Kind: model.KindUnknown}
+}
+
+func (c *conntrackCollector) applyRules(rules map[string]string) {
+	c.res.rules = rules
+	for _, st := range c.flows {
+		a := st.attr
+		if a == nil || a.internal || a.dir != model.DirIn {
+			continue
+		}
+		port := a.port
+		if a.lookup && a.local.Port() != 0 {
+			port = a.local.Port()
+		}
+		if svc, ok := RuleService(rules, a.proto, port); ok {
+			a.svc = svc
+			a.resolved = true
+		} else if strings.HasPrefix(a.svc.Key, "rule:") {
+			a.svc = model.Service{}
+			a.resolved = false
+			c.resolve(a, 0)
+		}
+	}
 }
 
 func (c *conntrackCollector) resolvePending() {
