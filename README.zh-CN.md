@@ -36,7 +36,7 @@
 
 ```bash
 # 按需替换为最新版本号及架构（amd64 / arm64）
-VERSION=v0.3.0
+VERSION=v0.2.4
 ARCH=amd64
 
 curl -LO "https://github.com/Tiath/netwho/releases/download/${VERSION}/netwho-${VERSION}-linux-${ARCH}.tar.gz"
@@ -173,7 +173,7 @@ make build        # 编译本地可执行文件至 dist/netwho
 make linux        # 交叉编译 linux-amd64 / linux-arm64 静态二进制
 ```
 
-推送版本标签（如 `git tag v0.3.0 && git push origin v0.3.0`）会自动触发 [release 工作流](.github/workflows/release.yml)，完成 `go vet` 与单元测试、跨架构编译、生成 `SHA256SUMS` 并发布 GitHub Release。
+推送版本标签（如 `git tag v0.2.4 && git push origin v0.2.4`）会自动触发 [release 工作流](.github/workflows/release.yml)，完成 `go vet` 与单元测试、跨架构编译、生成 `SHA256SUMS` 并发布 GitHub Release。
 
 ## 开源授权
 

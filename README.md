@@ -35,8 +35,8 @@ A lightweight, single-binary per-service traffic telemetry panel for Linux VPS.
 Download the prebuilt tarball for your architecture (`amd64` or `arm64`) from [Releases](https://github.com/Tiath/netwho/releases), verify the checksum, and run the installer as `root`:
 
 ```bash
-# Replace v0.3.0 and amd64 (or arm64) as needed
-VERSION=v0.3.0
+# Replace v0.2.4 and amd64 (or arm64) as needed
+VERSION=v0.2.4
 ARCH=amd64
 
 curl -LO "https://github.com/Tiath/netwho/releases/download/${VERSION}/netwho-${VERSION}-linux-${ARCH}.tar.gz"
@@ -173,7 +173,7 @@ make build        # Build local binary into dist/netwho
 make linux        # Cross-compile static linux-amd64 & linux-arm64 binaries
 ```
 
-Pushing a version tag (`git tag v0.3.0 && git push origin v0.3.0`) triggers the [release workflow](.github/workflows/release.yml) to run `go vet` / `go test`, cross-compile static Linux binaries, generate `SHA256SUMS`, and publish a GitHub Release automatically.
+Pushing a version tag (`git tag v0.2.4 && git push origin v0.2.4`) triggers the [release workflow](.github/workflows/release.yml) to run `go vet` / `go test`, cross-compile static Linux binaries, generate `SHA256SUMS`, and publish a GitHub Release automatically.
 
 ## License
 
